@@ -78,12 +78,21 @@
   const drainNextTick = () => {
     nextTickScheduled = false;
     const hooks = internalAsyncHooks();
-    while (nextTickQueue.length > 0) {
-      const tick = nextTickQueue.shift();
-      try {
-        hooks.runInScope(tick.scope, tick.callback, undefined, tick.args);
-      } finally {
-        hooks.destroyScope(tick.scope);
+    try {
+      while (nextTickQueue.length > 0) {
+        const tick = nextTickQueue.shift();
+        try {
+          hooks.runInScope(tick.scope, tick.callback, undefined, tick.args);
+        } finally {
+          hooks.destroyScope(tick.scope);
+        }
+      }
+    } finally {
+      // A callback that throws stops this drain. Keep the rest of the queue
+      // draining instead of dropping those callbacks.
+      if (nextTickQueue.length > 0 && !nextTickScheduled) {
+        nextTickScheduled = true;
+        queueMicrotask(drainNextTick);
       }
     }
   };
@@ -704,6 +713,58 @@
   });
 
   globalThis.process = process;
+  // Node reports an exception no callback handled through the process listeners:
+  // `uncaughtExceptionMonitor` first, then `uncaughtException`. A listener
+  // handles it; otherwise the `exit` event runs and the runtime's fatal report
+  // follows.
+  process._fatalException = (error, fromPromise) => {
+    const origin = fromPromise ? "unhandledRejection" : "uncaughtException";
+    process.emit("uncaughtExceptionMonitor", error, origin);
+    if (process.emit("uncaughtException", error, origin)) return true;
+    try {
+      if (!exiting) {
+        exiting = true;
+        exitCode = 1;
+        process.emit("exit", 1);
+      }
+    } catch {
+      // Node ignores a throwing `exit` listener on this path.
+    }
+    return false;
+  };
+  // Node's default `--unhandled-rejections=throw`. An error-like reason (an own
+  // `stack`) reaches the listeners; otherwise the rejection becomes an uncaught
+  // exception. Node wraps any other reason in `UnhandledPromiseRejection` with an
+  // engine-side rendering that runs no user code. That wrapper is out of reach
+  // here, so such a reason keeps the runtime's fatal report.
+  Deno.core.setUnhandledPromiseRejectionHandler((promise, reason) => {
+    if (typeof reason !== "object" || reason === null || !Object.hasOwn(reason, "stack")) {
+      return false;
+    }
+    let handled;
+    try {
+      handled = process.emit("unhandledRejection", reason, promise);
+    } catch (error) {
+      // Node reports a throwing rejection listener as an uncaught exception.
+      if (!process._fatalException(error, false)) {
+        Deno.core.reportUnhandledException(error);
+      }
+      return true;
+    }
+    if (handled) return true;
+    // Returning false lets the runtime report the rejection it already holds.
+    return process._fatalException(reason, true);
+  });
+  Deno.core.setHandledPromiseRejectionHandler((promise) => {
+    process.emit("rejectionHandled", promise);
+  });
+  // A throwing timer, immediate, tick or microtask callback reaches the same
+  // listeners before the core's fatal report.
+  Deno.core.setReportExceptionCallback((error) => {
+    if (!process._fatalException(error, false)) {
+      Deno.core.reportUnhandledException(error);
+    }
+  });
   // Compat marker, only present when the build includes `node:crypto`: the value
   // is the OpenSSL version bundled with Node 26.13.1. This runtime's crypto is
   // Rust crates (ring/aes), not OpenSSL, but consumers such as

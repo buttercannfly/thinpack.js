@@ -337,7 +337,13 @@
       });
       return;
     }
-    load(id, "", [], true);
+    try {
+      load(id, "", [], true);
+    } catch (error) {
+      // Node reports a top-level throw from the CommonJS main module through the
+      // process listeners before the runtime gives up on it.
+      if (!process._fatalException(error, false)) throw error;
+    }
   };
 
   Object.defineProperty(globalThis, "__thinpack_run_main", { value: runMain });

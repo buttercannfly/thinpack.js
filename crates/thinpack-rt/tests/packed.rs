@@ -1958,6 +1958,64 @@ console.log('module compile ok');
         error: None,
     },
     PackedTest {
+        name: "packed::process-listeners",
+        directory: "process-listeners",
+        entry: "/app/main.js",
+        files: &[(
+            "/app/main.js",
+            r"
+const assert = require('node:assert/strict');
+const seen = [];
+process.on('uncaughtExceptionMonitor', (error, origin) => seen.push(`monitor ${origin}`));
+process.on('uncaughtException', (error, origin) => seen.push(`${origin} ${error.message}`));
+process.on('unhandledRejection', (error) => seen.push(`rejection ${error.message}`));
+process.nextTick(() => {
+  seen.push('first tick');
+  throw new Error('tick');
+});
+process.nextTick(() => seen.push('second tick'));
+Promise.reject(new Error('boom'));
+setTimeout(() => {
+  assert.deepEqual(seen, [
+    'first tick',
+    'monitor uncaughtException',
+    'uncaughtException tick',
+    'second tick',
+    'rejection boom',
+  ]);
+  console.log('process listeners ok');
+}, 50);
+",
+        )],
+        capabilities: &["assert"],
+        error: None,
+    },
+    // An `unhandledRejection` listener must not see a main-module evaluation
+    // failure: Node reports it as an uncaught exception with the rejection
+    // origin, exactly like this assertion records.
+    PackedTest {
+        name: "packed::esm-entry-listeners",
+        directory: "esm-entry-listeners",
+        entry: "/app/main.mjs",
+        files: &[(
+            "/app/main.mjs",
+            r"
+import assert from 'node:assert/strict';
+const seen = [];
+process.on('uncaughtExceptionMonitor', (error, origin) => seen.push(`monitor ${origin}`));
+process.on('uncaughtException', (error, origin) => seen.push(`${origin} ${error.message}`));
+process.on('unhandledRejection', () => seen.push('rejection'));
+setTimeout(() => {
+  assert.deepEqual(seen, ['monitor unhandledRejection', 'unhandledRejection top']);
+  console.log('esm entry listeners ok');
+}, 50);
+throw new Error('top');
+",
+        )],
+        capabilities: &["assert"],
+        error: None,
+    },
+    PackedTest {
         name: "packed::stdio-writable-sink",
         directory: "stdio-writable-sink",
         entry: "/app/main.js",
