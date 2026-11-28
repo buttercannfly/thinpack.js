@@ -26,6 +26,7 @@ const BUILTINS: &[ExtensionFileSource] = &[
         "node:thinpack/internal/binding/config",
         thinpack_js::js!("binding_config.js"),
     ),
+    #[cfg(feature = "binding-constants")]
     ExtensionFileSource::new_compressed(
         "node:thinpack/internal/binding/constants",
         thinpack_js::js!("binding_constants.js"),
@@ -85,6 +86,7 @@ const BUILTINS: &[ExtensionFileSource] = &[
         thinpack_js::js!("util_inspect.js"),
     ),
     ExtensionFileSource::new_compressed("node:thinpack/internal/url", thinpack_js::js!("url.js")),
+    #[cfg(feature = "net-address")]
     ExtensionFileSource::new_compressed(
         "node:thinpack/internal/net/address",
         thinpack_js::js!("net_address.js"),
@@ -113,6 +115,7 @@ const BUILTINS: &[ExtensionFileSource] = &[
         "node:thinpack/internal/event_target",
         thinpack_js::js!("event_target.js"),
     ),
+    #[cfg(feature = "fixed-queue")]
     ExtensionFileSource::new_compressed(
         "node:thinpack/internal/fixed_queue",
         thinpack_js::js!("fixed_queue.js"),

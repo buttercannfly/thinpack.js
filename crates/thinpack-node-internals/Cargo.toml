@@ -10,7 +10,10 @@ thinpack-js.workspace = true
 deno_core.workspace = true
 
 [features]
+binding-constants = []
+fixed-queue = []
 glob = []
+net-address = []
 
 [lints]
 workspace = true

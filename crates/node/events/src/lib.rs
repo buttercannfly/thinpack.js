@@ -2,6 +2,9 @@ use std::borrow::Cow;
 
 use deno_core::{Extension, ExtensionFileSource};
 
+// `fixed-queue` feature input: node-events.js loads the queue it adds.
+use thinpack_node_internals as _;
+
 #[must_use]
 pub fn init() -> Extension {
     const BUILTINS: &[ExtensionFileSource] = &[

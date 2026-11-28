@@ -5,6 +5,9 @@ use std::borrow::Cow;
 
 use deno_core::{Extension, ExtensionFileSource};
 
+// `net-address` feature input: http2.js loads the parser it adds.
+use thinpack_node_internals as _;
+
 #[must_use]
 pub fn init() -> Extension {
     const BUILTINS: &[ExtensionFileSource] = &[ExtensionFileSource::new_compressed(

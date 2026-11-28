@@ -9,7 +9,8 @@ use std::borrow::Cow;
 use deno_core::{Extension, ExtensionFileSource};
 use thinpack_core::IsolateInputs;
 
-// `glob` feature input: the extension's own JS (glob.js) calls the ops it adds.
+// `binding-constants` and `glob` feature inputs: the extension's own JS loads the
+// shims they add.
 use thinpack_node_internals as _;
 
 use crate::ops::OPS;
