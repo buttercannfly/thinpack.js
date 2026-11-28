@@ -2015,6 +2015,32 @@ throw new Error('top');
         capabilities: &["assert"],
         error: None,
     },
+    // A rejection listener receives the raw reason, primitives included, before
+    // the runtime decides the error-like cases; nothing converts the value.
+    PackedTest {
+        name: "packed::rejection-raw-reasons",
+        directory: "rejection-raw-reasons",
+        entry: "/app/main.js",
+        files: &[(
+            "/app/main.js",
+            r"
+const assert = require('node:assert/strict');
+const seen = [];
+const poison = { toString() { throw new Error('converted'); } };
+process.on('unhandledRejection', (reason) => seen.push(reason));
+Promise.reject('nope');
+Promise.reject(poison);
+setTimeout(() => {
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0], 'nope');
+  assert.equal(seen[1], poison);
+  console.log('raw rejection reasons ok');
+}, 50);
+",
+        )],
+        capabilities: &["assert"],
+        error: None,
+    },
     PackedTest {
         name: "packed::stdio-writable-sink",
         directory: "stdio-writable-sink",

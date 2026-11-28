@@ -732,15 +732,12 @@
     }
     return false;
   };
-  // Node's default `--unhandled-rejections=throw`. An error-like reason (an own
-  // `stack`) reaches the listeners; otherwise the rejection becomes an uncaught
-  // exception. Node wraps any other reason in `UnhandledPromiseRejection` with an
-  // engine-side rendering that runs no user code. That wrapper is out of reach
-  // here, so such a reason keeps the runtime's fatal report.
+  // Node's default `--unhandled-rejections=throw`. A registered listener sees the
+  // raw reason whatever its type, without converting it; only an unhandled error-like
+  // reason (an own `stack`) reaches `uncaughtException`. Node wraps any other reason in
+  // `UnhandledPromiseRejection` with an engine-side rendering that runs no user code.
+  // That wrapper is out of reach here, so such a reason keeps the runtime's report.
   Deno.core.setUnhandledPromiseRejectionHandler((promise, reason) => {
-    if (typeof reason !== "object" || reason === null || !Object.hasOwn(reason, "stack")) {
-      return false;
-    }
     let handled;
     try {
       handled = process.emit("unhandledRejection", reason, promise);
@@ -752,7 +749,10 @@
       return true;
     }
     if (handled) return true;
-    // Returning false lets the runtime report the rejection it already holds.
+    if (typeof reason !== "object" || reason === null || !Object.hasOwn(reason, "stack")) {
+      // Returning false lets the runtime report the rejection it already holds.
+      return false;
+    }
     return process._fatalException(reason, true);
   });
   Deno.core.setHandledPromiseRejectionHandler((promise) => {
