@@ -34,6 +34,7 @@ pub(crate) const OPS: &[OpDecl] = &[
     op_esm_resolve_default(),
     op_esm_load_default(),
     op_esm_format(),
+    #[cfg(feature = "esm-hooks")]
     op_esm_async_active(),
     #[cfg(feature = "esm-hooks")]
     op_esm_async_resolve(),
@@ -353,6 +354,7 @@ fn op_require(
     }
 }
 
+#[cfg(feature = "esm-hooks")]
 #[op2(fast)]
 fn op_esm_async_active(state: Rc<RefCell<OpState>>) -> bool {
     state

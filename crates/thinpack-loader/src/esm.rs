@@ -18,6 +18,7 @@ use crate::error::{HookError, LoaderError};
 #[cfg(feature = "esm-hooks")]
 use crate::hook::{HookHost, HookRuntimeFactory};
 
+#[cfg(feature = "esm-hooks")]
 #[derive(Debug)]
 struct HookLoad {
     format: String,
@@ -33,6 +34,7 @@ pub struct EsmLoader {
     /// adds getter-backed names the module declares, since reading a getter to discover it
     /// could initialize a capability the template omitted.
     builtin_exports: RefCell<HashMap<String, BTreeSet<String>>>,
+    #[cfg(feature = "esm-hooks")]
     hook_loads: RefCell<HashMap<String, HookLoad>>,
     #[cfg(feature = "esm-hooks")]
     hook_attributes: RefCell<HashMap<String, String>>,
@@ -40,6 +42,7 @@ pub struct EsmLoader {
     hook_factory: RefCell<Option<HookRuntimeFactory>>,
     #[cfg(feature = "esm-hooks")]
     hook_host: RefCell<Option<HookHost>>,
+    #[cfg(feature = "esm-hooks")]
     in_hook: Cell<bool>,
     in_require: Cell<bool>,
 }
@@ -57,6 +60,7 @@ impl EsmLoader {
             fs,
             builtins,
             builtin_exports: RefCell::new(HashMap::new()),
+            #[cfg(feature = "esm-hooks")]
             hook_loads: RefCell::new(HashMap::new()),
             #[cfg(feature = "esm-hooks")]
             hook_attributes: RefCell::new(HashMap::new()),
@@ -64,6 +68,7 @@ impl EsmLoader {
             hook_factory: RefCell::new(None),
             #[cfg(feature = "esm-hooks")]
             hook_host: RefCell::new(None),
+            #[cfg(feature = "esm-hooks")]
             in_hook: Cell::new(false),
             in_require: Cell::new(false),
         }
@@ -87,11 +92,6 @@ impl EsmLoader {
                 .borrow()
                 .as_ref()
                 .is_some_and(HookHost::active)
-    }
-
-    #[cfg(not(feature = "esm-hooks"))]
-    pub(crate) const fn async_active(&self) -> bool {
-        false
     }
 
     pub(crate) fn enter_require(&self) {
@@ -168,6 +168,13 @@ impl ModuleLoader for EsmLoader {
         resolve(&self.fs, specifier, referrer)
     }
 
+    #[cfg_attr(
+        not(feature = "esm-hooks"),
+        expect(
+            unused_variables,
+            reason = "the import attributes are only read by the hook bridge"
+        )
+    )]
     fn resolve_with_scope(
         &self,
         scope: &mut deno_core::v8::PinScope<'_, '_>,
@@ -176,48 +183,54 @@ impl ModuleLoader for EsmLoader {
         kind: ResolutionKind,
         import_attributes: &HashMap<String, String>,
     ) -> Result<ModuleSpecifier, JsErrorBox> {
-        let attributes = encode_attributes(import_attributes);
-        let hook_reply = if self.in_hook.get() {
-            Err(JsErrorBox::generic(
-                "ERR_ESM_HOOK_REENTRANCY: an ESM loader hook tried to load a module",
-            ))
-        } else {
-            self.in_hook.set(true);
-            let reply = call_esm_bridge(scope, specifier, referrer, &attributes);
-            self.in_hook.set(false);
-            reply
-        }?;
+        #[cfg(feature = "esm-hooks")]
+        let specifier = {
+            let attributes = encode_attributes(import_attributes);
+            let hook_reply = if self.in_hook.get() {
+                Err(JsErrorBox::generic(
+                    "ERR_ESM_HOOK_REENTRANCY: an ESM loader hook tried to load a module",
+                ))
+            } else {
+                self.in_hook.set(true);
+                let reply = call_esm_bridge(scope, specifier, referrer, &attributes);
+                self.in_hook.set(false);
+                reply
+            }?;
 
-        let specifier = if hook_reply.is_empty() {
-            self.resolve(specifier, referrer, kind)?
-        } else {
-            let mut parts = hook_reply.splitn(3, '\0');
-            let url = parts.next().unwrap_or_default();
-            let format = parts.next();
-            let source = parts.next();
-            let specifier = ModuleSpecifier::parse(url)
-                .map_err(|error| JsErrorBox::generic(error.to_string()))?;
-            if let (Some(format), Some(source)) = (format, source) {
-                self.hook_loads.borrow_mut().insert(
-                    specifier.as_str().to_owned(),
-                    HookLoad {
-                        format: format.to_owned(),
-                        source: source.to_owned(),
-                    },
-                );
+            let specifier = if hook_reply.is_empty() {
+                self.resolve(specifier, referrer, kind)?
+            } else {
+                let mut parts = hook_reply.splitn(3, '\0');
+                let url = parts.next().unwrap_or_default();
+                let format = parts.next();
+                let source = parts.next();
+                let specifier = ModuleSpecifier::parse(url)
+                    .map_err(|error| JsErrorBox::generic(error.to_string()))?;
+                if let (Some(format), Some(source)) = (format, source) {
+                    self.hook_loads.borrow_mut().insert(
+                        specifier.as_str().to_owned(),
+                        HookLoad {
+                            format: format.to_owned(),
+                            source: source.to_owned(),
+                        },
+                    );
+                }
+                specifier
+            };
+
+            if self.hook_host.borrow().is_some() {
+                self.hook_attributes
+                    .borrow_mut()
+                    .insert(specifier.as_str().to_owned(), attributes.clone());
             }
             specifier
         };
+        #[cfg(not(feature = "esm-hooks"))]
+        let specifier = self.resolve(specifier, referrer, kind)?;
 
         // A template that omits a builtin must fail the import with the loader's own
         // `ERR_UNKNOWN_BUILTIN_MODULE`, so only a builtin this runtime carries is asked for
         // its exports.
-        #[cfg(feature = "esm-hooks")]
-        if self.hook_host.borrow().is_some() {
-            self.hook_attributes
-                .borrow_mut()
-                .insert(specifier.as_str().to_owned(), attributes.clone());
-        }
         let builtin = specifier.as_str();
         if specifier.scheme() == "node"
             && self.builtins.get(builtin).is_some()
@@ -242,6 +255,7 @@ impl ModuleLoader for EsmLoader {
             .borrow()
             .get(module_specifier.as_str())
             .cloned();
+        #[cfg(feature = "esm-hooks")]
         if let Some(hook_load) = self.hook_loads.borrow().get(module_specifier.as_str()) {
             let hook_load = HookLoad {
                 format: hook_load.format.clone(),
@@ -296,6 +310,7 @@ impl ModuleLoader for EsmLoader {
     }
 }
 
+#[cfg(feature = "esm-hooks")]
 fn encode_attributes(attributes: &HashMap<String, String>) -> String {
     let mut encoded = String::new();
     for (key, value) in attributes {
@@ -309,6 +324,7 @@ fn encode_attributes(attributes: &HashMap<String, String>) -> String {
     encoded
 }
 
+#[cfg(feature = "esm-hooks")]
 fn call_esm_bridge(
     scope: &mut deno_core::v8::PinScope<'_, '_>,
     specifier: &str,
@@ -606,6 +622,7 @@ pub(crate) fn default_source(
     }
 }
 
+#[cfg(feature = "esm-hooks")]
 fn load_from_hook(
     fs: &ModuleFs,
     builtins: &BuiltinSources,
