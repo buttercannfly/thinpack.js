@@ -2,6 +2,10 @@ use std::borrow::Cow;
 
 use deno_core::{Extension, ExtensionFileSource};
 
+// `binding-constants` and `fixed-queue` feature inputs: the extension's own JS
+// loads the shims they add.
+use thinpack_node_internals as _;
+
 const STARTUP: &[ExtensionFileSource] = &[ExtensionFileSource::new_compressed(
     "thinpack:node-stream-globals",
     thinpack_js::js!("stream_globals.js"),

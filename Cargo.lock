@@ -4584,6 +4584,7 @@ version = "0.3.0"
 dependencies = [
  "deno_core",
  "thinpack-js",
+ "thinpack-node-internals",
 ]
 
 [[package]]
@@ -4639,6 +4640,7 @@ dependencies = [
  "http",
  "thinpack-core",
  "thinpack-js",
+ "thinpack-node-internals",
  "thinpack-node-net",
  "thinpack-node-tls",
  "tokio",
@@ -4688,6 +4690,7 @@ dependencies = [
  "socket2 0.5.10",
  "thinpack-core",
  "thinpack-js",
+ "thinpack-node-internals",
  "tokio",
 ]
 
@@ -4780,6 +4783,7 @@ version = "0.3.0"
 dependencies = [
  "deno_core",
  "thinpack-js",
+ "thinpack-node-internals",
 ]
 
 [[package]]
@@ -4817,6 +4821,7 @@ dependencies = [
  "rustls-pemfile",
  "thinpack-core",
  "thinpack-js",
+ "thinpack-node-internals",
  "thinpack-node-net",
  "tokio",
  "tokio-rustls",
