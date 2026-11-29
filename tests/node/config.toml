@@ -226,7 +226,6 @@ module = "punycode"
 
 [tests."parallel/test-event-capture-rejections.js"]
 module = "events"
-ignore = "async listener rejections are not routed through captureRejections; the rejection terminates the process"
 
 [tests."parallel/test-event-emitter-add-listeners.js"]
 module = "events"
@@ -347,7 +346,6 @@ ignore = "requires Node's internal event_target module"
 
 [tests."parallel/test-events-uncaught-exception-stack.js"]
 module = "events"
-ignore = "process.on('uncaughtException') is not invoked for an unhandled 'error' event"
 
 [tests."parallel/test-eventsource-disabled.js"]
 module = "events"
@@ -1093,7 +1091,6 @@ ignore = "requires Node's internal event_target module"
 
 [tests."parallel/test-timers-interval-throw.js"]
 module = "timers"
-ignore = "uncaught exceptions thrown from interval callbacks are not reported the way Node does"
 
 [tests."parallel/test-timers-invalid-clear.js"]
 module = "timers"
@@ -1199,7 +1196,6 @@ ignore = "timer objects lack Symbol.toPrimitive handling"
 
 [tests."parallel/test-timers-uncaught-exception.js"]
 module = "timers"
-ignore = "timer callbacks that throw are not reported through process.on('uncaughtException')"
 
 [tests."parallel/test-timers-unenroll-unref-interval.js"]
 module = "timers"
