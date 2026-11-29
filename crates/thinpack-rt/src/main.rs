@@ -11,6 +11,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use thinpack_core::{Assets, BACKEND};
 use thinpack_loader::{Main, ModuleFs};
@@ -43,7 +44,7 @@ enum Command {
 fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     let packed = match packed_payload() {
-        Ok(packed) => packed,
+        Ok(packed) => packed.map(Arc::new),
         Err(error) => {
             eprintln!("{error}");
             return ExitCode::FAILURE;
@@ -64,7 +65,7 @@ fn main() -> ExitCode {
         };
     }
     if let Some(pack) = packed {
-        return runtime::run_packed(pack);
+        return runtime::run_packed(&pack);
     }
     if args.is_empty() {
         eprintln!("missing script\n{USAGE}");
