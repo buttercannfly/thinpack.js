@@ -182,6 +182,11 @@ pub fn init(main: Main, fs: ModuleFs) -> Extension {
     const JS: &[ExtensionFileSource] = &[
         ExtensionFileSource::new_compressed("thinpack:loader", thinpack_js::js!("module.js")),
         #[cfg(feature = "esm-hooks")]
+        ExtensionFileSource::new_compressed(
+            "thinpack:loader-hook-bridge",
+            thinpack_js::js!("module-hooks.js"),
+        ),
+        #[cfg(feature = "esm-hooks")]
         ExtensionFileSource::new_compressed("thinpack:loader-hooks", thinpack_js::js!("hooks.js")),
     ];
 
