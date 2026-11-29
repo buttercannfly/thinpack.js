@@ -3,7 +3,8 @@ use std::io::{Read, Write};
 use deno_core::{OpDecl, op2};
 use deno_error::JsErrorBox;
 use flate2::Compression;
-use flate2::read::{DeflateDecoder, GzDecoder, ZlibDecoder};
+use flate2::bufread::GzDecoder;
+use flate2::read::{DeflateDecoder, ZlibDecoder};
 use flate2::write::{DeflateEncoder, GzEncoder, ZlibEncoder};
 
 use brotli::BrotliDecompress;
@@ -25,6 +26,18 @@ pub(crate) const OPS: &[OpDecl] = &[
 )]
 fn zlib_error(error: std::io::Error) -> JsErrorBox {
     JsErrorBox::new("Error", format!("ERR_ZLIB\0{error}"))
+}
+
+fn read_gzip(mut input: &[u8], output: &mut Vec<u8>) -> std::io::Result<()> {
+    loop {
+        let mut member = GzDecoder::new(input);
+        member.read_to_end(output)?;
+        input = member.into_inner();
+        // Node stops at zero padding after a complete member.
+        if matches!(input.first(), None | Some(0)) {
+            return Ok(());
+        }
+    }
 }
 
 #[op2]
@@ -60,9 +73,9 @@ fn op_zlib_decompress(
 ) -> Result<Box<[u8]>, JsErrorBox> {
     let mut output = Vec::new();
     let result = match format {
-        "gzip" => GzDecoder::new(data).read_to_end(&mut output),
-        "deflate" => ZlibDecoder::new(data).read_to_end(&mut output),
-        "deflate-raw" => DeflateDecoder::new(data).read_to_end(&mut output),
+        "gzip" => read_gzip(data, &mut output),
+        "deflate" => ZlibDecoder::new(data).read_to_end(&mut output).map(drop),
+        "deflate-raw" => DeflateDecoder::new(data).read_to_end(&mut output).map(drop),
         other => {
             return Err(JsErrorBox::new(
                 "Error",
