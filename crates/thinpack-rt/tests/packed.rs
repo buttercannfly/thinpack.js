@@ -1506,6 +1506,19 @@ stream.on('end', () => {
   }
 });
 stream.end(input);
+
+const gzip = Buffer.concat([zlib.gzipSync('first'), zlib.gzipSync('second')]);
+const padded = Buffer.concat([gzip, Buffer.alloc(4)]);
+assert.equal(zlib.gunzipSync(gzip).toString(), 'firstsecond');
+assert.equal(zlib.unzipSync(padded).toString(), 'firstsecond');
+
+const gunzip = zlib.createGunzip();
+const members = [];
+gunzip.on('data', (chunk) => members.push(chunk));
+gunzip.on('end', () => {
+  assert.equal(Buffer.concat(members).toString(), 'firstsecond');
+});
+gunzip.end(gzip);
 ",
         )],
         capabilities: &["assert", "zlib"],
