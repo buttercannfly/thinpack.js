@@ -1,25 +1,14 @@
-## What's new in 0.3.0
+## What's new in 0.3.1
 
-- **Smaller QuickJS executables.** A one-line Hello World is 4.03 MiB on Linux x64
-  with `--rebuild`, down from 5.37 MiB.
-- **Better Node.js compatibility.** HTTP/1.1 now uses Node's llhttp parser.
-  This release adds UDP sockets, improves HTTP timeout behavior, fixes piped
-  stdin, and supports JSON IPC in `child_process.spawn`.
-- **More predictable module loading.** `require.resolve(request, { paths })`
-  uses the supplied search roots. Package exports use the most specific match.
-  The packer can strip TypeScript types and follows more static module paths.
-
-If a packed Babel 7 or 8 app uses a package-name preset, include the Babel config
-with the preset and select the packed config at runtime. See the
-[reference](https://github.com/thinpack-js/thinpack.js/blob/v0.3.0/docs/reference.md).
+- Packed apps using Pino can write through `process.stdout._write`.
+- The packer follows more static asset paths and Worker URLs, including assets used by Marp. Rebuilding a runtime now reports packaging progress after compilation finishes.
+- Gzip decoding handles concatenated members. Crypto Hash and Hmac work as Transform streams, and `vm.compileFunction` honors `parsingContext`.
+- QuickJS runtimes no longer carry packer-only builtin metadata. SEA assets and loader-hook code are included only when their capabilities need them.
 
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/thinpack-js/thinpack.js/v0.3.0/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/thinpack-js/thinpack.js/v0.3.1/scripts/install.sh | sh
 ```
 
-Archives include a CLI and runtime template. QuickJS is the default.
-Set `THINPACK_BACKEND=v8` for V8 or `THINPACK_BACKEND=jsc` on macOS.
-Set `THINPACK_STATIC=1` for a static Linux archive. Manual downloads can be
-checked against `SHA256SUMS`.
+QuickJS is the default. Set `THINPACK_BACKEND=v8` for V8 or `THINPACK_BACKEND=jsc` on macOS. Set `THINPACK_STATIC=1` for a static Linux archive. Manual downloads can be checked against `SHA256SUMS`.

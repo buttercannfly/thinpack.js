@@ -175,9 +175,9 @@ fn print_capabilities() {
         if writeln!(out, "module {name}").is_err() {
             return;
         }
-        let module =
-            thinpack_caps::module(name).expect("registry names come from the capability table");
-        for builtin in module.builtins {
+        let builtins = thinpack_caps::module_builtins(name)
+            .expect("registry names come from the builtin catalog");
+        for builtin in builtins {
             if writeln!(out, "builtin {builtin}").is_err() {
                 return;
             }

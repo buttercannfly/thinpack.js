@@ -75,20 +75,38 @@ impl Runtime {
 
     /// # Errors
     ///
-    /// Returns an error when the file cannot be turned into a specifier, fails
-    /// to load, or rejects while evaluating.
+    /// Returns an error when the file cannot be turned into a specifier or fails
+    /// to load. A failure while evaluating it is reported through the runtime,
+    /// the way Node reports an uncaught exception from the entry point.
     pub async fn run_esm_file(&mut self, path: &Path) -> Result<(), Error> {
         let specifier = esm_specifier(path)?;
-        let module = self
-            .inner
+        self.inner
             .load_main_es_module(&specifier)
             .await
             .map_err(|error| Error::esm_load(&specifier, error))?;
-        let evaluated = self.inner.mod_evaluate(module);
+        // Node catches a main-module evaluation failure and reports it as an
+        // uncaught exception (`triggerUncaughtException(error, true)`), so an
+        // `unhandledRejection` listener can never mark it handled. deno_core's
+        // `mod_evaluate` instead rethrows such a failure into a derived promise,
+        // which reaches the rejection tracker as an ordinary rejection. Import
+        // the already loaded entry here to keep the failure at a boundary this
+        // runtime owns: the entry stays the main module, so `import.meta.main`
+        // is unchanged, and the failure is a rejection of this promise alone.
+        // Both globals are optional because this core also runs without the
+        // Node extensions; the runtime's own report is then the only one.
+        self.execute_script(
+            "<thinpack:esm-main>",
+            format!(
+                "import({}).then(undefined, (error) => {{\n  \
+                 const fatal = globalThis.process?._fatalException;\n  \
+                 if (fatal === undefined || !fatal(error, true)) {{\n    \
+                 Deno.core.reportUnhandledException(error);\n  }}\n}});\n",
+                js_string_literal(specifier.as_str())
+            ),
+        )?;
         self.inner
             .run_event_loop(PollEventLoopOptions::default())
             .await?;
-        evaluated.await?;
         Ok(())
     }
 

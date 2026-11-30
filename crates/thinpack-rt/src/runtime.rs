@@ -291,14 +291,33 @@ fn run_worker(spec: thinpack_core::worker::WorkerSpec) -> Result<(), thinpack_co
 /// slices outside the blob are corruption, so they fail like the file records
 /// in `Vfs::from_shared` instead of being skipped.
 fn packed_parts(pack: &Arc<Pack>) -> Result<(Rc<Vfs>, Assets), thinpack_pack::Error> {
+    let assets = packed_assets(pack)?;
+    Ok((Rc::new(Vfs::from_shared(Arc::clone(pack))?), assets))
+}
+
+/// Only a build with `node:sea` can expose the payload's assets, so only that
+/// build copies them out of the blob.
+#[cfg(feature = "node-sea")]
+fn packed_assets(pack: &Pack) -> Result<Assets, thinpack_pack::Error> {
     let mut assets = Assets::packed();
     for key in pack.asset_keys() {
-        let Some(contents) = pack.asset(key) else {
-            return Err(thinpack_pack::Error::Invalid(format!(
-                "{key}: missing from the payload blob"
-            )));
-        };
-        assets.insert(key.to_owned(), contents.to_vec());
+        assets.insert(key.to_owned(), checked_asset(pack, key)?.to_vec());
     }
-    Ok((Rc::new(Vfs::from_shared(Arc::clone(pack))?), assets))
+    Ok(assets)
+}
+
+/// Without `node:sea` no module reads the assets; the records are still checked
+/// because a corrupt payload must fail at startup.
+#[cfg(not(feature = "node-sea"))]
+fn packed_assets(pack: &Pack) -> Result<Assets, thinpack_pack::Error> {
+    for key in pack.asset_keys() {
+        checked_asset(pack, key)?;
+    }
+    Ok(Assets::packed())
+}
+
+fn checked_asset<'a>(pack: &'a Pack, key: &str) -> Result<&'a [u8], thinpack_pack::Error> {
+    pack.asset(key).ok_or_else(|| {
+        thinpack_pack::Error::Invalid(format!("{key}: missing from the payload blob"))
+    })
 }

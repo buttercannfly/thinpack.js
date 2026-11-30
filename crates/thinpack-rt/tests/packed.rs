@@ -379,6 +379,50 @@ worker.once('message', (message) => {
         error: None,
     },
     PackedTest {
+        name: "packed::worker-relative-url",
+        directory: "worker-relative-url",
+        entry: "/app/main.mjs",
+        files: &[
+            (
+                "/app/main.mjs",
+                r"
+import assert from 'node:assert/strict';
+import { Worker } from 'node:worker_threads';
+import { URL } from 'node:url';
+
+// The imported URL must not be the writable global.
+globalThis.URL = function () { return 'file:///app/not-used.mjs'; };
+
+const worker = new Worker(new URL('./worker.mjs', import.meta.url));
+worker.once('error', (error) => {
+  throw error;
+});
+worker.once('message', (message) => {
+  assert.equal(message, 'relative worker ok');
+});
+worker.once('exit', (code) => {
+  assert.equal(code, 0);
+});
+",
+            ),
+            (
+                "/app/worker.mjs",
+                r"
+import { parentPort } from 'node:worker_threads';
+import { helper } from './helper.mjs';
+
+parentPort.postMessage(helper);
+",
+            ),
+            (
+                "/app/helper.mjs",
+                "export const helper = 'relative worker ok';\n",
+            ),
+        ],
+        capabilities: &["assert", "worker_threads"],
+        error: None,
+    },
+    PackedTest {
         name: "packed::worker-missing-entry-code",
         directory: "worker-missing-entry-code",
         entry: "/app/main.js",
@@ -1462,6 +1506,19 @@ stream.on('end', () => {
   }
 });
 stream.end(input);
+
+const gzip = Buffer.concat([zlib.gzipSync('first'), zlib.gzipSync('second')]);
+const padded = Buffer.concat([gzip, Buffer.alloc(4)]);
+assert.equal(zlib.gunzipSync(gzip).toString(), 'firstsecond');
+assert.equal(zlib.unzipSync(padded).toString(), 'firstsecond');
+
+const gunzip = zlib.createGunzip();
+const members = [];
+gunzip.on('data', (chunk) => members.push(chunk));
+gunzip.on('end', () => {
+  assert.equal(Buffer.concat(members).toString(), 'firstsecond');
+});
+gunzip.end(gzip);
 ",
         )],
         capabilities: &["assert", "zlib"],
@@ -1955,6 +2012,90 @@ console.log('module compile ok');
             "import { env, pid } from 'node:process';\nif (env !== process.env) throw new Error('env mismatch');\nif (pid !== process.pid) throw new Error('pid mismatch');\nconsole.log('process exports ok');\n",
         )],
         capabilities: &[],
+        error: None,
+    },
+    PackedTest {
+        name: "packed::process-listeners",
+        directory: "process-listeners",
+        entry: "/app/main.js",
+        files: &[(
+            "/app/main.js",
+            r"
+const assert = require('node:assert/strict');
+const seen = [];
+process.on('uncaughtExceptionMonitor', (error, origin) => seen.push(`monitor ${origin}`));
+process.on('uncaughtException', (error, origin) => seen.push(`${origin} ${error.message}`));
+process.on('unhandledRejection', (error) => seen.push(`rejection ${error.message}`));
+process.nextTick(() => {
+  seen.push('first tick');
+  throw new Error('tick');
+});
+process.nextTick(() => seen.push('second tick'));
+Promise.reject(new Error('boom'));
+setTimeout(() => {
+  assert.deepEqual(seen, [
+    'first tick',
+    'monitor uncaughtException',
+    'uncaughtException tick',
+    'second tick',
+    'rejection boom',
+  ]);
+  console.log('process listeners ok');
+}, 50);
+",
+        )],
+        capabilities: &["assert"],
+        error: None,
+    },
+    // An `unhandledRejection` listener must not see a main-module evaluation
+    // failure: Node reports it as an uncaught exception with the rejection
+    // origin, exactly like this assertion records.
+    PackedTest {
+        name: "packed::esm-entry-listeners",
+        directory: "esm-entry-listeners",
+        entry: "/app/main.mjs",
+        files: &[(
+            "/app/main.mjs",
+            r"
+import assert from 'node:assert/strict';
+const seen = [];
+process.on('uncaughtExceptionMonitor', (error, origin) => seen.push(`monitor ${origin}`));
+process.on('uncaughtException', (error, origin) => seen.push(`${origin} ${error.message}`));
+process.on('unhandledRejection', () => seen.push('rejection'));
+setTimeout(() => {
+  assert.deepEqual(seen, ['monitor unhandledRejection', 'unhandledRejection top']);
+  console.log('esm entry listeners ok');
+}, 50);
+throw new Error('top');
+",
+        )],
+        capabilities: &["assert"],
+        error: None,
+    },
+    // A rejection listener receives the raw reason, primitives included, before
+    // the runtime decides the error-like cases; nothing converts the value.
+    PackedTest {
+        name: "packed::rejection-raw-reasons",
+        directory: "rejection-raw-reasons",
+        entry: "/app/main.js",
+        files: &[(
+            "/app/main.js",
+            r"
+const assert = require('node:assert/strict');
+const seen = [];
+const poison = { toString() { throw new Error('converted'); } };
+process.on('unhandledRejection', (reason) => seen.push(reason));
+Promise.reject('nope');
+Promise.reject(poison);
+setTimeout(() => {
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0], 'nope');
+  assert.equal(seen[1], poison);
+  console.log('raw rejection reasons ok');
+}, 50);
+",
+        )],
+        capabilities: &["assert"],
         error: None,
     },
     PackedTest {

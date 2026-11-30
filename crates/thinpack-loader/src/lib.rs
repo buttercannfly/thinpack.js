@@ -24,11 +24,8 @@ pub use crate::hook::{HookRuntimeFactory, HookRuntimeParts};
 
 fn missing_builtin_message(specifier: &str) -> String {
     let message = format!("No such built-in module: {specifier}");
-    if let Some(module) = thinpack_caps::module_for_builtin(specifier) {
-        format!(
-            "{message}. This template omits it. Re-pack with --with {}.",
-            module.name
-        )
+    if let Some(module) = thinpack_caps::module_of_builtin(specifier) {
+        format!("{message}. This template omits it. Re-pack with --with {module}.")
     } else {
         message
     }
@@ -181,6 +178,11 @@ pub fn esm_loader_with_hooks(
 pub fn init(main: Main, fs: ModuleFs) -> Extension {
     const JS: &[ExtensionFileSource] = &[
         ExtensionFileSource::new_compressed("thinpack:loader", thinpack_js::js!("module.js")),
+        #[cfg(feature = "esm-hooks")]
+        ExtensionFileSource::new_compressed(
+            "thinpack:loader-hook-bridge",
+            thinpack_js::js!("module-hooks.js"),
+        ),
         #[cfg(feature = "esm-hooks")]
         ExtensionFileSource::new_compressed("thinpack:loader-hooks", thinpack_js::js!("hooks.js")),
     ];
