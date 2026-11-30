@@ -1,17 +1,19 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use thinpack_core::{VirtualEntry, VirtualFiles, VirtualStat};
 use thinpack_resolve::{FileSystem, Format};
 
 #[derive(Debug)]
 pub struct Vfs {
-    files: BTreeMap<PathBuf, Vec<u8>>,
+    payload: Arc<thinpack_pack::Pack>,
+    files: BTreeMap<PathBuf, Range<usize>>,
     directories: BTreeSet<PathBuf>,
     formats: BTreeMap<PathBuf, Format>,
-    conditions: Vec<String>,
 }
 
 /// The virtual root a payload is mounted at.
@@ -20,12 +22,41 @@ pub struct Vfs {
 /// file system, and both the `fs` module and the module loader split on it.
 pub const ROOT: &str = "/app";
 
+/// The blob range a file record names, when it fits the blob.
+fn file_range(record: &thinpack_pack::FileRecord, blob_len: usize) -> Option<Range<usize>> {
+    let start = usize::try_from(record.offset).ok()?;
+    let end = start.checked_add(record.length as usize)?;
+    (end <= blob_len).then_some(start..end)
+}
+
 impl Vfs {
+    /// Builds a virtual file system over a payload copy.
+    ///
+    /// The runtime shares its payload instead; this keeps the constructor for
+    /// callers that only have a borrowed [`thinpack_pack::Pack`].
+    ///
     /// # Errors
     ///
     /// Returns [`thinpack_pack::Error::Invalid`] when a file in the manifest lives
     /// outside `/app` or is missing from the payload blob.
     pub fn from_pack(pack: &thinpack_pack::Pack) -> Result<Self, thinpack_pack::Error> {
+        Self::from_shared(Arc::new(thinpack_pack::Pack {
+            manifest: pack.manifest.clone(),
+            blob: pack.blob.clone(),
+        }))
+    }
+
+    /// Builds a virtual file system that indexes the shared payload in place.
+    ///
+    /// File records become ranges into the payload blob, so the runtime, its
+    /// workers and its hook isolate share one copy of every file instead of each
+    /// keeping its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`thinpack_pack::Error::Invalid`] when a file in the manifest lives
+    /// outside `/app` or is missing from the payload blob.
+    pub fn from_shared(pack: Arc<thinpack_pack::Pack>) -> Result<Self, thinpack_pack::Error> {
         let mut files = BTreeMap::new();
         let mut directories = BTreeSet::new();
 
@@ -37,12 +68,12 @@ impl Vfs {
                     record.path
                 )));
             }
-            let Some(contents) = pack.slice_of(record) else {
-                return Err(thinpack_pack::Error::Invalid(format!(
+            let range = file_range(record, pack.blob.len()).ok_or_else(|| {
+                thinpack_pack::Error::Invalid(format!(
                     "{}: missing from the payload blob",
                     record.path
-                )));
-            };
+                ))
+            })?;
             let mut parent = path.parent();
             while let Some(directory) = parent {
                 if !directories.insert(directory.to_path_buf()) {
@@ -50,7 +81,7 @@ impl Vfs {
                 }
                 parent = directory.parent();
             }
-            files.insert(path, contents.to_vec());
+            files.insert(path, range);
         }
 
         let mut formats = BTreeMap::new();
@@ -66,10 +97,10 @@ impl Vfs {
         }
 
         Ok(Self {
+            payload: pack,
             files,
             directories,
             formats,
-            conditions: pack.manifest.conditions.clone(),
         })
     }
 
@@ -121,15 +152,16 @@ impl Vfs {
 
 impl VirtualFiles for Vfs {
     fn read(&self, path: &str) -> Option<Vec<u8>> {
-        self.files.get(self.key(Path::new(path))?.as_ref()).cloned()
+        let range = self.files.get(self.key(Path::new(path))?.as_ref())?;
+        Some(self.payload.blob[range.clone()].to_vec())
     }
 
     fn stat(&self, path: &str) -> Option<VirtualStat> {
         let path = self.key(Path::new(path))?;
         let path = path.as_ref();
-        if let Some(contents) = self.files.get(path) {
+        if let Some(range) = self.files.get(path) {
             return Some(VirtualStat {
-                len: contents.len() as u64,
+                len: range.len() as u64,
                 is_file: true,
                 is_dir: false,
             });
@@ -182,10 +214,11 @@ impl FileSystem for Vfs {
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        self.files
+        let range = self
+            .files
             .get(path)
-            .cloned()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        Ok(self.payload.blob[range.clone()].to_vec())
     }
 
     fn format_override(&self, path: &Path) -> Option<Format> {
@@ -193,6 +226,6 @@ impl FileSystem for Vfs {
     }
 
     fn custom_conditions(&self) -> &[String] {
-        &self.conditions
+        &self.payload.manifest.conditions
     }
 }

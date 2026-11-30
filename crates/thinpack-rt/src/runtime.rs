@@ -15,8 +15,7 @@ use crate::{bootstrap, registry};
 /// worker rebuilds its own `Vfs` and assets from this `Send` copy instead.
 static PACK: OnceLock<Arc<Pack>> = OnceLock::new();
 
-pub(crate) fn run_packed(pack: Pack) -> ExitCode {
-    let pack = Arc::new(pack);
+pub(crate) fn run_packed(pack: &Arc<Pack>) -> ExitCode {
     let enabled: Vec<&str> = registry::enabled();
     let template = &pack.manifest.template;
     let own_hash = thinpack_caps::capabilities_hash(&enabled);
@@ -56,14 +55,14 @@ pub(crate) fn run_packed(pack: Pack) -> ExitCode {
     }
 
     let input = Main::File(PathBuf::from(&pack.manifest.entry));
-    let (vfs, assets) = match packed_parts(&pack) {
+    let (vfs, assets) = match packed_parts(pack) {
         Ok(parts) => parts,
         Err(error) => {
             eprintln!("{error}");
             return ExitCode::FAILURE;
         }
     };
-    PACK.set(Arc::clone(&pack))
+    PACK.set(Arc::clone(pack))
         .expect("the packed payload is installed once");
     let virtual_files: thinpack_core::VirtualFilesRef = vfs.clone();
     match run(
@@ -87,10 +86,10 @@ pub(crate) fn run_packed(pack: Pack) -> ExitCode {
     }
 }
 
-pub(crate) fn warm(pack: &Pack) -> Result<usize, Box<dyn std::error::Error>> {
+pub(crate) fn warm(pack: &Arc<Pack>) -> Result<usize, Box<dyn std::error::Error>> {
     crate::cache::prepare_bytecode_cache();
     let input = Main::File(PathBuf::from(&pack.manifest.entry));
-    let fs = ModuleFs::Packed(Rc::new(Vfs::from_pack(pack)?));
+    let fs = ModuleFs::Packed(Rc::new(Vfs::from_shared(Arc::clone(pack))?));
     let mut scripts = Vec::new();
     let mut modules = Vec::new();
     for file in &pack.manifest.files {
@@ -262,7 +261,7 @@ fn hook_parts(packed: bool) -> Result<thinpack_loader::HookRuntimeParts, String>
 #[cfg(feature = "node-worker-threads")]
 fn run_worker(spec: thinpack_core::worker::WorkerSpec) -> Result<(), thinpack_core::Error> {
     let entry = spec.script.clone();
-    let (fs, assets, isolate) = match PACK.get().map(|pack| packed_parts(pack)) {
+    let (fs, assets, isolate) = match PACK.get().map(packed_parts) {
         Some(Ok((vfs, assets))) => {
             let isolate = IsolateInputs::new(Some(vfs.clone()));
             (ModuleFs::Packed(vfs), assets, isolate)
@@ -290,10 +289,10 @@ fn run_worker(spec: thinpack_core::worker::WorkerSpec) -> Result<(), thinpack_co
 
 /// Rebuilds the per-runtime virtual fs and assets from the payload. Asset
 /// slices outside the blob are corruption, so they fail like the file records
-/// in `Vfs::from_pack` instead of being skipped.
-fn packed_parts(pack: &Pack) -> Result<(Rc<Vfs>, Assets), thinpack_pack::Error> {
+/// in `Vfs::from_shared` instead of being skipped.
+fn packed_parts(pack: &Arc<Pack>) -> Result<(Rc<Vfs>, Assets), thinpack_pack::Error> {
     let assets = packed_assets(pack)?;
-    Ok((Rc::new(Vfs::from_pack(pack)?), assets))
+    Ok((Rc::new(Vfs::from_shared(Arc::clone(pack))?), assets))
 }
 
 /// Only a build with `node:sea` can expose the payload's assets, so only that
