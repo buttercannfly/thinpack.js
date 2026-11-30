@@ -39,6 +39,7 @@ Windows x64 用户，请下载并解压[对应的发布包](https://github.com/t
 
 Thinpack 支持许多 Node.js API，但不能完全替代 Node.js，也不能加载 Node 原生扩展。额外资源文件或运行时才确定路径的本地导入，可以用 `--include <path>` 加入包内，路径相对于项目根目录。选择包的配置文件（例如 Babel 的 `.babelrc`）也需要一并加入包内；包内副本位于 `/app` 下，而不是当前目录。参见 [Babel 示例（英文）](docs/reference.md#commands)。分发前，请在每个目标平台上验证常用命令。
 
+- [用 GitHub Actions 发布你的应用（英文）](docs/github-actions.md)
 - [下载、引擎选项与命令行参数（英文）](docs/reference.md)
 - [Node.js 兼容性限制（英文）](docs/reference.md#known-limits)
 - [基准测试与测量方法（英文）](docs/benchmarks.md)
