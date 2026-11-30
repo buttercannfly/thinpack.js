@@ -1,0 +1,43 @@
+name: Pack action
+
+on:
+  pull_request:
+    paths:
+      - action.yml
+      - .github/actions/pack.sh
+      - .github/workflows/pack-action.yml
+  push:
+    branches: [main]
+    paths:
+      - action.yml
+      - .github/actions/pack.sh
+      - .github/workflows/pack-action.yml
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./
+        id: pack
+        with:
+          version: v0.3.1
+          entry: examples/hello.js
+          name: hello
+      - name: Run the standalone executable
+        shell: bash
+        env:
+          BINARY: ${{ steps.pack.outputs.binary }}
+        run: |
+          work=$(mktemp -d)
+          cd "$work"
+          output=$("$BINARY" | tr -d '\r')
+          test "$output" = "$(printf '%s\n' 'hello from a packed binary { answer: 42 }' 'microtask completed')"

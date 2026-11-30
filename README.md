@@ -39,6 +39,7 @@ In a [Linux x64 benchmark](docs/benchmarks.md), `tsc` packed to **9.0 MiB** with
 
 Thinpack supports many Node.js APIs, but it is not a drop-in replacement for Node.js. It does not load native Node addons. Use `--include <path>` to package extra files or computed local imports; paths are relative to the project root. A config file that selects a package, such as Babel's `.babelrc`, must be included too; the packed copy lives under `/app`, not in the working directory. See the [Babel example](docs/reference.md#commands). Verify important commands on every platform you ship.
 
+- [Release your app with GitHub Actions](docs/github-actions.md)
 - [Downloads, backend options, and CLI flags](docs/reference.md)
 - [Node.js compatibility limits](docs/reference.md#known-limits)
 - [Benchmarks and methodology](docs/benchmarks.md)
