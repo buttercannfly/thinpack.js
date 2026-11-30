@@ -430,7 +430,7 @@ pub(crate) fn resolve(
     if specifier.starts_with("node:") || specifier.starts_with("file:") {
         return parse_url(specifier);
     }
-    if thinpack_caps::module_for_builtin(specifier).is_some() {
+    if thinpack_caps::module_of_builtin(specifier).is_some() {
         return parse_url(&format!("node:{specifier}"));
     }
 

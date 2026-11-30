@@ -77,7 +77,7 @@ fn require_resolve(
     if let Some(name) = builtin_specifier(builtins, specifier) {
         return Ok(name);
     }
-    if thinpack_caps::module_for_builtin(specifier).is_some() {
+    if thinpack_caps::module_of_builtin(specifier).is_some() {
         return Err(JsErrorBox::from_err(LoaderError::new(
             "ERR_UNKNOWN_BUILTIN_MODULE",
             missing_builtin_message(specifier),
@@ -128,7 +128,7 @@ fn is_node_builtin(builtins: &BuiltinSources, specifier: &str) -> bool {
         return false;
     }
     builtins.get(&builtin_name(specifier)).is_some()
-        || thinpack_caps::module_for_builtin(bare).is_some()
+        || thinpack_caps::module_of_builtin(bare).is_some()
 }
 
 #[op2]
@@ -336,7 +336,7 @@ fn op_require(
         let name = builtin_name(specifier);
         return format!("b\0{name}\0{name}\0{source}");
     }
-    if specifier.starts_with("node:") || thinpack_caps::module_for_builtin(specifier).is_some() {
+    if specifier.starts_with("node:") || thinpack_caps::module_of_builtin(specifier).is_some() {
         return format!(
             "e\0ERR_UNKNOWN_BUILTIN_MODULE\0{}\0",
             missing_builtin_message(specifier)

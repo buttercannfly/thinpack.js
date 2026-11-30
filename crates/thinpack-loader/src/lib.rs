@@ -24,11 +24,8 @@ pub use crate::hook::{HookRuntimeFactory, HookRuntimeParts};
 
 fn missing_builtin_message(specifier: &str) -> String {
     let message = format!("No such built-in module: {specifier}");
-    if let Some(module) = thinpack_caps::module_for_builtin(specifier) {
-        format!(
-            "{message}. This template omits it. Re-pack with --with {}.",
-            module.name
-        )
+    if let Some(module) = thinpack_caps::module_of_builtin(specifier) {
+        format!("{message}. This template omits it. Re-pack with --with {module}.")
     } else {
         message
     }
