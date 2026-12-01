@@ -2505,6 +2505,7 @@ mod tests {
         let load = "const load = (options) => require.resolve(`${options.package}/package.json`);";
         let cases = [
             ("plain", format!("const cli = {{ package: 'tool' }};\n{load}\nload(cli);\n"), false),
+            ("string key", format!("const cli = {{ \"package\": 'tool' }};\n{load}\nload(cli);\n"), false),
             ("object literal argument", format!("{load}\nload({{ package: 'tool' }});\n"), false),
             ("spread", format!("const cli = {{ ...{{ package: 'tool' }} }};\n{load}\nload(cli);\n"), true),
             ("computed key", format!("const cli = {{ ['package']: 'tool' }};\n{load}\nload(cli);\n"), true),

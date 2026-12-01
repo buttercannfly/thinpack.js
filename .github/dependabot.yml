@@ -16,8 +16,12 @@ updates:
       interval: weekly
     open-pull-requests-limit: 10
     # Roll patch bumps into one PR to keep the queue small. Minor and major
-    # bumps stay separate: 0.x crates may break within a minor version.
+    # bumps stay separate: 0.x crates may break within a minor version. Oxc's
+    # crates share a version and type graph, so they move together.
     groups:
+      cargo-oxc:
+        patterns: ["oxc_*"]
+        update-types: ["minor", "patch"]
       cargo-patch:
         patterns: ["*"]
         update-types: ["patch"]

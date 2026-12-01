@@ -385,7 +385,7 @@ pub(super) fn plain_object<'a>(expression: &'a Expression<'a>) -> Option<&'a Obj
         let ObjectPropertyKind::ObjectProperty(property) = entry else {
             return None;
         };
-        if property.kind != PropertyKind::Init || property.method || property.computed {
+        if property.kind != PropertyKind::Init || property.method || property.key.is_computed() {
             return None;
         }
         let key = property_key(&property.key)?;
@@ -400,7 +400,7 @@ pub(super) fn plain_object<'a>(expression: &'a Expression<'a>) -> Option<&'a Obj
 pub(super) fn property_key<'a>(key: &PropertyKey<'a>) -> Option<&'a str> {
     match key {
         PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.as_str()),
-        PropertyKey::StringLiteral(literal) => literal.value.as_str(),
+        PropertyKey::StaticStringLiteral(literal) => literal.value.as_str(),
         _ => None,
     }
 }
