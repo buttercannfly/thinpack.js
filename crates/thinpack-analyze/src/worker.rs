@@ -7,8 +7,12 @@
 
 use std::path::{Path, PathBuf};
 
-use oxc_ast::ast::{Argument, Expression, NewExpression, ObjectPropertyKind};
-use oxc_semantic::Semantic;
+use oxc_ast::AstKind;
+use oxc_ast::ast::{
+    Argument, CallExpression, Expression, Function, NewExpression, ObjectPropertyKind, Statement,
+};
+use oxc_ast_visit::{VisitJs, walk_js};
+use oxc_semantic::{ScopeFlags, Semantic, SymbolId};
 use thinpack_resolve::normalize;
 
 use crate::require;
@@ -120,6 +124,171 @@ fn options_are_filename(arguments: &[Argument<'_>]) -> bool {
                 Expression::BooleanLiteral(literal) if !literal.value
             )
     })
+}
+
+/// Whether `callee` is a `Worker` constructor from `worker_threads`.
+///
+/// This admits the forms a bundled `CommonJS` program uses: the immutable named
+/// import, a `require('worker_threads')` namespace member, and esbuild's lazy
+/// `function _worker_threads() { const data = require('worker_threads'); ...
+/// return data; }()` wrapper. A same-named class or a namespace from another
+/// module proves nothing.
+pub(super) fn constructor(callee: &Expression<'_>, semantic: &Semantic<'_>) -> bool {
+    match callee.without_parentheses() {
+        Expression::Identifier(identifier) if identifier.name == "Worker" => require::named_import(
+            callee,
+            semantic,
+            "Worker",
+            &["worker_threads", "node:worker_threads"],
+        ),
+        Expression::StaticMemberExpression(member) if member.property.name == "Worker" => {
+            worker_threads_value(&member.object, semantic)
+        }
+        _ => false,
+    }
+}
+
+fn worker_threads_value(expression: &Expression<'_>, semantic: &Semantic<'_>) -> bool {
+    match expression.without_parentheses() {
+        Expression::CallExpression(call) => {
+            is_worker_threads_require(&call.callee, &call.arguments, semantic)
+                || lazy_worker_threads(call, semantic)
+        }
+        Expression::Identifier(identifier) => {
+            let Some(symbol) = require::referenced_symbol(identifier, semantic.scoping()) else {
+                return false;
+            };
+            match semantic.symbol_declaration(symbol).kind() {
+                AstKind::ImportNamespaceSpecifier(specifier) => {
+                    matches!(
+                        semantic.nodes().parent_kind(specifier.node_id.get()),
+                        AstKind::ImportDeclaration(declaration)
+                            if declaration.source.value.as_str()
+                                == Some("worker_threads")
+                                || declaration.source.value.as_str() == Some("node:worker_threads")
+                    )
+                }
+                _ => require::initializer(symbol, semantic)
+                    .is_some_and(|init| worker_threads_value(init, semantic)),
+            }
+        }
+        _ => false,
+    }
+}
+
+fn is_worker_threads_require(
+    callee: &Expression<'_>,
+    arguments: &[Argument<'_>],
+    semantic: &Semantic<'_>,
+) -> bool {
+    require::is_runtime_require(callee, semantic)
+        && arguments
+            .first()
+            .and_then(Argument::as_expression)
+            .and_then(|argument| require::static_string(argument, semantic))
+            .is_some_and(|specifier| {
+                matches!(specifier.as_str(), "worker_threads" | "node:worker_threads")
+            })
+}
+
+/// esbuild's lazy namespace wrapper:
+/// `function name() { const data = require("worker_threads"); ... return data; }`.
+fn lazy_worker_threads(call: &CallExpression<'_>, semantic: &Semantic<'_>) -> bool {
+    let Expression::Identifier(identifier) = call.callee.without_parentheses() else {
+        return false;
+    };
+    let Some(symbol) = require::referenced_symbol(identifier, semantic.scoping()) else {
+        return false;
+    };
+    let Some(function) = function_of(symbol, semantic) else {
+        return false;
+    };
+    if !function.params.items.is_empty() || function.params.rest.is_some() {
+        return false;
+    }
+    let Some(body) = function.body.as_ref() else {
+        return false;
+    };
+    let Some(data) = body.statements.iter().find_map(|statement| {
+        let Statement::VariableDeclaration(declaration) = statement else {
+            return None;
+        };
+        declaration.declarations.iter().find_map(|declarator| {
+            let init = declarator.init.as_ref()?;
+            is_worker_threads_require_of(init, semantic)
+                .then(|| declarator.id.get_binding_identifier()?.symbol_id.get())
+                .flatten()
+        })
+    }) else {
+        return false;
+    };
+    let mut returns = Returns {
+        data,
+        semantic,
+        all: true,
+        found: false,
+    };
+    returns.visit_function_body(body);
+    returns.all && returns.found
+}
+
+fn function_of<'a>(
+    symbol: SymbolId,
+    semantic: &Semantic<'a>,
+) -> Option<&'a oxc_ast::ast::Function<'a>> {
+    match semantic.symbol_declaration(symbol).kind() {
+        AstKind::Function(function) => Some(function),
+        AstKind::VariableDeclarator(declaration) => {
+            let Expression::FunctionExpression(function) =
+                declaration.init.as_ref()?.without_parentheses()
+            else {
+                return None;
+            };
+            Some(function)
+        }
+        _ => None,
+    }
+}
+
+fn is_worker_threads_require_of(expression: &Expression<'_>, semantic: &Semantic<'_>) -> bool {
+    let Expression::CallExpression(call) = expression.without_parentheses() else {
+        return false;
+    };
+    is_worker_threads_require(&call.callee, &call.arguments, semantic)
+}
+
+struct Returns<'s, 'a> {
+    data: SymbolId,
+    semantic: &'s Semantic<'a>,
+    all: bool,
+    found: bool,
+}
+
+impl<'a> VisitJs<'a> for Returns<'_, 'a> {
+    fn visit_function(&mut self, _function: &Function<'a>, _flags: ScopeFlags) {}
+
+    fn visit_arrow_function_expression(
+        &mut self,
+        _function: &oxc_ast::ast::ArrowFunctionExpression<'a>,
+    ) {
+    }
+
+    fn visit_return_statement(&mut self, statement: &oxc_ast::ast::ReturnStatement<'a>) {
+        let Some(argument) = statement.argument.as_ref() else {
+            self.all = false;
+            return;
+        };
+        let Expression::Identifier(identifier) = argument.without_parentheses() else {
+            self.all = false;
+            return;
+        };
+        if require::referenced_symbol(identifier, self.semantic.scoping()) == Some(self.data) {
+            self.found = true;
+        } else {
+            self.all = false;
+        }
+        walk_js::walk_return_statement(self, statement);
+    }
 }
 
 #[cfg(test)]
