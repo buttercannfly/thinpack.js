@@ -72,6 +72,13 @@ launcher that selects a package bin at run time works without `--include`.
 A path built from `__dirname` can name files the module never imports: files read through
 `readFileSync`, `readFile`, `createReadStream`, or `fs.promises.readFile` are packed as data, and so
 is every file under a directory listed with `fs.readdir`, `readdirSync`, or `fs.promises.readdir`.
+A path segment that reads a property of a plain object literal is evaluated when the property has
+a literal string value. In this module the binding also has to be stable: no alias, member write,
+reassignment, or direct `eval`. PM2 7.1.2 keeps `PM2_BANNER` in `constants.js`; the default pack
+follows `path.join(__dirname, opts.PM2_BANNER)` to `lib/motd`. A computed, duplicated, or spread
+property is not evaluated; add the named file with `--include`. A directly required module
+contributes the literal values it contains; an assignment to one of its properties after the
+literal is not tracked.
 A direct read evaluates its literal `__dirname` path; a read inside a same-file stable function is
 evaluated once per direct call that supplies literal string arguments, so a non-literal call leaves
 its path unknown and an exported function or a non-call reference leaves the whole read unknown.
@@ -92,9 +99,12 @@ concatenated prefix has to end with `/` (otherwise it can name a sibling, as in
 (`.js` in `name + '.js'`); a suffix that is not an extension, such as `'/index.js'` in
 `'./plugins/' + name + '/index.js'`, names a path below the directory and stays diagnostic. The
 filter keeps the files matching the segment's literal suffix, or JavaScript modules when it has
-none; other computed module paths still need `--include`. A path segment that is a property of
-another module's exported object, such as `path.join(__dirname, constants.BANNER)`, is not
-evaluated; add the named file with `--include`.
+none; other computed module paths still need `--include`. A path segment that is a property of a
+plain object literal — in this module or a directly required module — is evaluated when the
+property has a literal string value, as in `path.join(__dirname, constants.BANNER)`. The local
+binding must be stable; a directly required module contributes only the literals it contains, so
+a later assignment there is not tracked. A computed, duplicated, aliased, spread, or reassigned
+local property still needs `--include`.
 
 Use the narrowest include paths that cover the files the app loads. An included file appears
 under `/app` at its path relative to the project root. A directory include also packs its other
@@ -198,6 +208,10 @@ merely pulls `worker_threads` into the closure, such as the `fetch` bundle, does
 A worker script selected by runtime state, or built from a path the analyzer cannot
 evaluate, can leave no static edge to follow; packing then emits no warning about it. Add it
 with `--include`; the file lands at the `/app` path the worker opens.
+
+A dependency's `package.json` loaded through `require` is metadata: a missing file is a
+warning, because version checks and feature detection own the failure. The app's own relative
+manifests stay required.
 
 The optionality of a guarded `require`/`import()` or an `optionalDependencies` entry extends
 through the static dependencies it reaches: a missing module there becomes a warning, and the
@@ -310,8 +324,8 @@ for adding a module.
   bundle at startup. Omitting the capability omits both globals. [Compatibility gaps](gaps.md) records what
   remains different.
 - No N-API or native addon loading; code that needs native code goes through `node:ffi`.
-  Jest 30.2.0 uses the `unrs-resolver` native addon; run Jest under Node. Including
-  the test environment explicitly does not fix the native resolver.
+  Jest 30.2.0's defaults (`jest-environment-node`, `jest-circus/runner`) are packed by the
+  constant rule, but its `unrs-resolver` native addon still requires Node; run Jest under Node.
 - `crypto` key material covers RSA/RSA-PSS, EC (P-256/P-384/P-521/secp256k1), Ed25519 and
   X25519, plus secret keys from `createSecretKey` for HMAC, ciphers and HKDF. DSA, DH,
   Ed448 and X448 keys are rejected; encrypted PKCS#1/SEC1 PEM is not supported (PKCS#8

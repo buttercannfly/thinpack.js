@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    Argument, BinaryOperator, BindingPattern, CallExpression, Expression, FormalParameters,
-    IdentifierReference, ObjectExpression, ObjectPropertyKind, PropertyKey, PropertyKind,
-    Statement, StaticMemberExpression,
+    Argument, AssignmentExpression, BinaryOperator, BindingPattern, CallExpression, Expression,
+    FormalParameters, IdentifierReference, ObjectExpression, ObjectPropertyKind, PropertyKey,
+    PropertyKind, Statement, StaticMemberExpression,
 };
 use oxc_semantic::{IsGlobalReference, Reference, ScopeId, Scoping, Semantic, SymbolId};
 use oxc_span::{GetSpan, Span};
@@ -262,6 +262,27 @@ enum PendingSpecifier<'a, 'e> {
 pub(super) fn specifiers<'a>(
     argument: &Expression<'a>,
     semantic: &Semantic<'a>,
+    add: impl FnMut(String),
+) -> bool {
+    specifiers_with(argument, semantic, None, add)
+}
+
+/// [`specifiers`] with one static member read replaced by `value`, for a module
+/// target kept in a constants object.
+pub(super) fn specifiers_with_member<'a>(
+    argument: &Expression<'a>,
+    semantic: &Semantic<'a>,
+    property: &str,
+    value: &str,
+    add: impl FnMut(String),
+) -> bool {
+    specifiers_with(argument, semantic, Some((property, value)), add)
+}
+
+fn specifiers_with<'a>(
+    argument: &Expression<'a>,
+    semantic: &Semantic<'a>,
+    member: Option<(&str, &str)>,
     mut add: impl FnMut(String),
 ) -> bool {
     let argument = argument.without_parentheses();
@@ -278,6 +299,17 @@ pub(super) fn specifiers<'a>(
         };
         match expression {
             Expression::StringLiteral(literal) => add(super::js_string(literal.value)),
+            Expression::StaticMemberExpression(member_expression) => {
+                if let Some(value) = static_string(expression, semantic) {
+                    add(value);
+                } else if member
+                    .is_some_and(|(property, _)| member_expression.property.name == property)
+                {
+                    add(member.expect("the guard checked the member").1.to_owned());
+                } else {
+                    complete = false;
+                }
+            }
             Expression::ConditionalExpression(branch) => {
                 pending.push(PendingSpecifier::Expression(&branch.alternate));
                 pending.push(PendingSpecifier::Expression(&branch.consequent));
@@ -380,20 +412,21 @@ pub(super) fn plain_object<'a>(expression: &'a Expression<'a>) -> Option<&'a Obj
     let Expression::ObjectExpression(object) = expression.without_parentheses() else {
         return None;
     };
+    plain_object_expression(object).then_some(object)
+}
+
+/// [`plain_object`] for the object node itself.
+pub(super) fn plain_object_expression(object: &ObjectExpression<'_>) -> bool {
     let mut keys = BTreeSet::new();
-    for entry in &object.properties {
+    object.properties.iter().all(|entry| {
         let ObjectPropertyKind::ObjectProperty(property) = entry else {
-            return None;
+            return false;
         };
         if property.kind != PropertyKind::Init || property.method || property.key.is_computed() {
-            return None;
+            return false;
         }
-        let key = property_key(&property.key)?;
-        if key == "__proto__" || !keys.insert(key) {
-            return None;
-        }
-    }
-    Some(object)
+        property_key(&property.key).is_some_and(|key| key != "__proto__" && keys.insert(key))
+    })
 }
 
 /// The static name of a data property key.
@@ -425,6 +458,25 @@ fn object_binding<'a>(
     symbol: SymbolId,
     semantic: &Semantic<'a>,
 ) -> Option<&'a ObjectExpression<'a>> {
+    stable_object_with(symbol, semantic, false)
+}
+
+/// A stable plain object whose references only read members or publish the
+/// value through `exports`. Unlike [`object_binding`], a direct export is
+/// allowed; a later assignment, including one through an external caller of the
+/// exported object, is still invisible.
+pub(super) fn stable_object<'a>(
+    symbol: SymbolId,
+    semantic: &Semantic<'a>,
+) -> Option<&'a ObjectExpression<'a>> {
+    stable_object_with(symbol, semantic, true)
+}
+
+fn stable_object_with<'a>(
+    symbol: SymbolId,
+    semantic: &Semantic<'a>,
+    allow_export: bool,
+) -> Option<&'a ObjectExpression<'a>> {
     let object = plain_object(initializer(symbol, semantic)?)?;
     if is_exported(symbol, semantic) {
         return None;
@@ -432,7 +484,10 @@ fn object_binding<'a>(
     semantic
         .symbol_references(symbol)
         .all(|reference| {
-            is_member_read(reference, semantic) || is_safe_call_argument(reference, semantic)
+            !reference.flags().is_member_write_target()
+                && (is_member_read(reference, semantic)
+                    || is_safe_call_argument(reference, semantic)
+                    || (allow_export && is_export_assignment(reference, semantic)))
         })
         .then_some(object)
 }
@@ -527,7 +582,7 @@ fn call_argument<'a>(call: &'a CallExpression<'a>, index: usize) -> Option<&'a E
     call.arguments.get(index)?.as_expression()
 }
 
-fn is_member_read(reference: &Reference, semantic: &Semantic<'_>) -> bool {
+pub(super) fn is_member_read(reference: &Reference, semantic: &Semantic<'_>) -> bool {
     let nodes = semantic.nodes();
     let AstKind::StaticMemberExpression(member) = nodes.parent_kind(reference.node_id()) else {
         return false;
@@ -1178,7 +1233,8 @@ fn method_confined(
         return false;
     }
     semantic.symbol_references(symbol).all(|reference| {
-        is_direct_new_callee(reference, semantic) || is_member_read(reference, semantic)
+        !is_export_assignment(reference, semantic)
+            && (is_direct_new_callee(reference, semantic) || is_member_read(reference, semantic))
     })
 }
 
@@ -1249,4 +1305,39 @@ fn method_arguments<'a>(
             .flatten()
         })
         .collect()
+}
+
+/// Whether the reference is the right-hand side of `exports.x = value` or
+/// `module.exports = value`.
+pub(super) fn is_export_assignment(
+    reference: &oxc_semantic::Reference,
+    semantic: &Semantic<'_>,
+) -> bool {
+    let nodes = semantic.nodes();
+    let AstKind::AssignmentExpression(assignment) = nodes.parent_kind(reference.node_id()) else {
+        return false;
+    };
+    let span = nodes.get_node(reference.node_id()).kind().span();
+    assignment.right.span() == span && is_export_target(assignment)
+}
+
+/// Whether `assignment` writes an `exports`/`module.exports` property.
+pub(super) fn is_export_target(assignment: &AssignmentExpression<'_>) -> bool {
+    let oxc_ast::ast::AssignmentTarget::StaticMemberExpression(member) = &assignment.left else {
+        return false;
+    };
+    match &member.object {
+        Expression::Identifier(object) => {
+            (object.name == "module" && member.property.name == "exports")
+                || object.name == "exports"
+        }
+        Expression::StaticMemberExpression(exports) => {
+            exports.property.name == "exports"
+                && matches!(
+                    &exports.object,
+                    Expression::Identifier(object) if object.name == "module"
+                )
+        }
+        _ => false,
+    }
 }

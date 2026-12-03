@@ -3,8 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
+use oxc_ast::AstKind;
 use oxc_ast::ast::{BinaryExpression, BinaryOperator, CallExpression, Expression};
+use oxc_ast_visit::{VisitJs, walk_js};
 use oxc_semantic::{Semantic, SymbolId};
+use oxc_span::GetSpan;
 use thinpack_resolve::normalize;
 
 use crate::require;
@@ -24,6 +27,25 @@ pub(super) fn evaluate<'a>(
     evaluate_with_bindings(expression, base, semantic, &BTreeMap::new())
 }
 
+/// [`evaluate`] with one static member read replaced by `value`. The analyzer
+/// cannot prove the receiver of `options.BANNER`, but a literal property value
+/// collected from this module or a directly required module can stand in for it.
+pub(super) fn evaluate_with_member<'a>(
+    expression: &'a Expression<'a>,
+    base: &Path,
+    semantic: &Semantic<'a>,
+    property: &str,
+    value: &str,
+) -> Option<PathBuf> {
+    evaluate_with_bindings_member(
+        expression,
+        base,
+        semantic,
+        &BTreeMap::new(),
+        Some(Member { property, value }),
+    )
+}
+
 /// [`evaluate`] with parameter bindings supplied by a call of the same-file
 /// function the read belongs to. A bound expression replaces the declaration
 /// lookup for its symbol.
@@ -33,7 +55,24 @@ pub(super) fn evaluate_with_bindings<'a>(
     semantic: &Semantic<'a>,
     bindings: &BTreeMap<SymbolId, &'a Expression<'a>>,
 ) -> Option<PathBuf> {
-    let value = path_value(expression, base, semantic, bindings, &mut BTreeSet::new())?;
+    evaluate_with_bindings_member(expression, base, semantic, bindings, None)
+}
+
+fn evaluate_with_bindings_member<'a>(
+    expression: &'a Expression<'a>,
+    base: &Path,
+    semantic: &Semantic<'a>,
+    bindings: &BTreeMap<SymbolId, &'a Expression<'a>>,
+    member: Option<Member<'_>>,
+) -> Option<PathBuf> {
+    let value = path_value(
+        expression,
+        base,
+        semantic,
+        bindings,
+        &mut BTreeSet::new(),
+        member,
+    )?;
     Some(normalize(&if value.path.is_absolute() {
         value.path
     } else {
@@ -56,6 +95,7 @@ pub(super) fn evaluate_rooted<'a>(
         semantic,
         &BTreeMap::new(),
         &mut BTreeSet::new(),
+        None,
     )?;
     (value.rooted && value.path.has_root()).then(|| normalize(&value.path))
 }
@@ -123,6 +163,7 @@ pub(super) fn module_directory<'a>(
             semantic,
             &BTreeMap::new(),
             &mut BTreeSet::new(),
+            None,
         ) {
             arguments.push(value);
             continue;
@@ -176,6 +217,7 @@ fn binary_directory<'a>(
         semantic,
         &BTreeMap::new(),
         &mut BTreeSet::new(),
+        None,
     )
     .is_some()
     {
@@ -191,6 +233,7 @@ fn binary_directory<'a>(
         semantic,
         &BTreeMap::new(),
         &mut BTreeSet::new(),
+        None,
     )?;
     if !value.rooted && !value.path.starts_with(".") {
         return None;
@@ -272,6 +315,12 @@ struct Value {
     rooted: bool,
 }
 
+#[derive(Clone, Copy)]
+struct Member<'a> {
+    property: &'a str,
+    value: &'a str,
+}
+
 /// The path an expression evaluates to, before a relative result is anchored.
 fn path_value<'a>(
     expression: &'a Expression<'a>,
@@ -279,6 +328,7 @@ fn path_value<'a>(
     semantic: &Semantic<'a>,
     bindings: &BTreeMap<SymbolId, &'a Expression<'a>>,
     resolving: &mut BTreeSet<SymbolId>,
+    member: Option<Member<'_>>,
 ) -> Option<Value> {
     match expression.without_parentheses() {
         Expression::Identifier(identifier) if identifier.name == "__dirname" => Some(Value {
@@ -290,13 +340,13 @@ fn path_value<'a>(
         Expression::Identifier(identifier) => {
             let symbol = require::referenced_symbol(identifier, semantic.scoping())?;
             if let Some(bound) = bindings.get(&symbol) {
-                return path_value(bound, base, semantic, bindings, resolving);
+                return path_value(bound, base, semantic, bindings, resolving, member);
             }
             if !resolving.insert(symbol) {
                 return None;
             }
             let value = require::initializer(symbol, semantic)
-                .and_then(|init| path_value(init, base, semantic, bindings, resolving));
+                .and_then(|init| path_value(init, base, semantic, bindings, resolving, member));
             resolving.remove(&symbol);
             value
         }
@@ -307,8 +357,8 @@ fn path_value<'a>(
         }),
         Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
             // String concatenation, so an absolute right operand never resets.
-            let left = path_value(&binary.left, base, semantic, bindings, resolving)?;
-            let right = path_value(&binary.right, base, semantic, bindings, resolving)?;
+            let left = path_value(&binary.left, base, semantic, bindings, resolving, member)?;
+            let right = path_value(&binary.right, base, semantic, bindings, resolving, member)?;
             let rooted = left.rooted || (left.path.as_os_str().is_empty() && right.rooted);
             let mut value = left.path.into_os_string();
             value.push(right.path);
@@ -317,7 +367,19 @@ fn path_value<'a>(
                 rooted,
             })
         }
-        Expression::CallExpression(call) => call_value(call, base, semantic, bindings, resolving),
+        Expression::StaticMemberExpression(member_expression) => {
+            let value = require::static_string(expression, semantic).or_else(|| {
+                let member = member?;
+                (member_expression.property.name == member.property)
+                    .then(|| member.value.to_owned())
+            })?;
+            let path = PathBuf::from(value);
+            let rooted = path.has_root();
+            Some(Value { path, rooted })
+        }
+        Expression::CallExpression(call) => {
+            call_value(call, base, semantic, bindings, resolving, member)
+        }
         _ => None,
     }
 }
@@ -328,6 +390,7 @@ fn call_value<'a>(
     semantic: &Semantic<'a>,
     bindings: &BTreeMap<SymbolId, &'a Expression<'a>>,
     resolving: &mut BTreeSet<SymbolId>,
+    member: Option<Member<'_>>,
 ) -> Option<Value> {
     let callee = match call.callee.without_parentheses() {
         Expression::Identifier(identifier) => identifier.name.as_str(),
@@ -347,6 +410,7 @@ fn call_value<'a>(
                 semantic,
                 bindings,
                 resolving,
+                member,
             )
         })
         .collect::<Option<Vec<_>>>()?;
@@ -402,4 +466,61 @@ fn resolve(arguments: &[Value], base: &Path) -> Value {
         path: normalize(&resolved),
         rooted: arguments.iter().any(|argument| argument.rooted),
     }
+}
+
+/// The static member property names an expression reads through a receiver the
+/// evaluator cannot prove. They are candidates for a literal constant lookup.
+pub(super) fn unresolved_member_properties<'a>(
+    expression: &'a Expression<'a>,
+    base: &Path,
+    semantic: &Semantic<'a>,
+) -> BTreeSet<String> {
+    struct Collector<'s, 'a> {
+        base: &'s Path,
+        semantic: &'s Semantic<'a>,
+        properties: BTreeSet<String>,
+    }
+    impl<'a> VisitJs<'a> for Collector<'_, 'a> {
+        fn visit_static_member_expression(
+            &mut self,
+            expression: &oxc_ast::ast::StaticMemberExpression<'a>,
+        ) {
+            let nodes = self.semantic.nodes();
+            match nodes.parent_kind(expression.node_id.get()) {
+                AstKind::CallExpression(call) if call.callee.span() == expression.span => {
+                    walk_js::walk_static_member_expression(self, expression);
+                    return;
+                }
+                AstKind::NewExpression(call) if call.callee.span() == expression.span => {
+                    walk_js::walk_static_member_expression(self, expression);
+                    return;
+                }
+                _ => {}
+            }
+            if path_value(
+                &expression.object,
+                self.base,
+                self.semantic,
+                &BTreeMap::new(),
+                &mut BTreeSet::new(),
+                None,
+            )
+            .is_none()
+            {
+                // The outer property is the value being read; its receiver is a
+                // namespace, not another constant.
+                self.properties
+                    .insert(expression.property.name.as_str().to_owned());
+            } else {
+                walk_js::walk_static_member_expression(self, expression);
+            }
+        }
+    }
+    let mut collector = Collector {
+        base,
+        semantic,
+        properties: BTreeSet::new(),
+    };
+    collector.visit_expression(expression);
+    collector.properties
 }

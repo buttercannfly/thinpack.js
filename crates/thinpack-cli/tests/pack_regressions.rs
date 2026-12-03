@@ -516,6 +516,60 @@ mod unix {
     }
 
     #[test]
+    fn a_missing_dependency_manifest_is_metadata_not_a_pack_failure() {
+        let directory = TempDir::new("dependency-manifest");
+        fs::write(
+            directory.path().join("package.json"),
+            r#"{ "name": "app", "type": "commonjs" }"#,
+        )
+        .expect("write package manifest");
+        let entry = directory.path().join("main.cjs");
+        fs::write(
+            &entry,
+            "try { throw new Error('config'); } catch { const pkg = require('missing-peer/package.json'); console.log(pkg.version); }\n",
+        )
+        .expect("write entry");
+        let template = fake_template(
+            &directory.path().join("thinpack-rt"),
+            env!("CARGO_PKG_VERSION"),
+        );
+        let result = run_pack(
+            Path::new(env!("CARGO_BIN_EXE_thinpack")),
+            directory.path(),
+            &entry,
+            &[
+                "--template",
+                template.to_str().expect("template path is UTF-8"),
+            ],
+        );
+        assert!(
+            result.status.success(),
+            "pack failed:\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            error.contains("optional dependency `missing-peer/package.json` is missing"),
+            "{error}"
+        );
+
+        fs::write(&entry, "require('./missing.json');\n").expect("write relative entry");
+        let result = run_pack(
+            Path::new(env!("CARGO_BIN_EXE_thinpack")),
+            directory.path(),
+            &entry,
+            &[
+                "--template",
+                template.to_str().expect("template path is UTF-8"),
+            ],
+        );
+        assert!(
+            !result.status.success(),
+            "a missing relative manifest was treated as optional"
+        );
+    }
+
+    #[test]
     fn a_resolved_package_manifest_packs_its_declared_bin() {
         let directory = TempDir::new("package-bin");
         fs::write(
