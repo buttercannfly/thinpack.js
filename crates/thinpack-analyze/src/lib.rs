@@ -14,8 +14,8 @@ use oxc_ast::AstKind;
 use oxc_ast::ast::{
     Argument, BindingPattern, CallExpression, ExportAllDeclaration, ExportFromDeclaration,
     Expression, FormalParameters, IdentifierReference, ImportDeclaration, ImportExpression,
-    NewExpression, PropertyKey, StaticMemberExpression, StringLiteral, TryStatement,
-    VariableDeclarator,
+    NewExpression, ObjectProperty, PropertyKey, StaticMemberExpression, StringLiteral,
+    TryStatement, VariableDeclarator,
 };
 
 use oxc_ast_visit::{VisitJs, walk_js};
@@ -804,6 +804,7 @@ fn parse_specifiers(
         .values()
         .map(|late_import| late_import.span)
         .collect();
+    let parameter_specifiers = require::parameter_specifiers(&semantic);
     let mut collector = SpecifierCollector {
         path,
         specifiers: BTreeMap::new(),
@@ -814,6 +815,9 @@ fn parse_specifiers(
         late_import_factories,
         manifest_bindings: BTreeMap::new(),
         importer_url_stable: None,
+        worker_threads: false,
+        worker_candidates: BTreeMap::new(),
+        parameter_specifiers,
         warnings: &mut output.warnings,
         data_files: &mut output.data_files,
         static_dirs: &mut output.static_dirs,
@@ -821,6 +825,7 @@ fn parse_specifiers(
         fs,
     };
     collector.visit_program(&parsed.program);
+    collector.record_worker_modules();
     Ok(ParsedModule {
         specifiers: collector.specifiers,
         detected,
@@ -910,6 +915,13 @@ struct SpecifierCollector<'a, 's> {
     /// Lazily proven once per module: whether no `import.meta` use can change the
     /// module URL.
     importer_url_stable: Option<bool>,
+    /// Whether this module loads `worker_threads`; a computed `__dirname` path to
+    /// an existing JavaScript file may then be the worker it starts.
+    worker_threads: bool,
+    worker_candidates: BTreeMap<PathBuf, bool>,
+    /// Parameters of same-file functions and methods used as module specifiers,
+    /// with the argument every direct call passes for them.
+    parameter_specifiers: BTreeMap<SymbolId, require::ParameterArguments<'a>>,
     warnings: &'s mut Vec<Warning>,
     data_files: &'s mut BTreeSet<PathBuf>,
     static_dirs: &'s mut BTreeMap<PathBuf, StaticDir>,
@@ -923,6 +935,9 @@ impl<'a> SpecifierCollector<'a, '_> {
     }
 
     fn add(&mut self, specifier: String, is_import: bool, optional: bool, resolve_only: bool) {
+        if matches!(specifier.as_str(), "worker_threads" | "node:worker_threads") {
+            self.worker_threads = true;
+        }
         self.specifiers
             .entry((specifier, is_import))
             .and_modify(|existing| {
@@ -1098,7 +1113,9 @@ impl<'a> SpecifierCollector<'a, '_> {
         let static_module_dir = !optional
             && !resolve_only
             && expression.is_some_and(|argument| self.add_static_module_dir(argument));
-        if !complete && !static_module_dir {
+        let parameter_specifier = !complete
+            && self.add_parameter_specifiers(expression, is_import, optional, resolve_only);
+        if !complete && !static_module_dir && !parameter_specifier {
             if let Some(argument) = expression.filter(|_| !resolve_only) {
                 self.record_bin_selection(argument);
             }
@@ -1335,6 +1352,88 @@ impl<'a> SpecifierCollector<'a, '_> {
         true
     }
 
+    /// Add the module candidates a parameter carries from direct calls of its
+    /// same-file function or method. Returns whether any candidate was added.
+    fn add_parameter_specifiers(
+        &mut self,
+        expression: Option<&Expression<'_>>,
+        is_import: bool,
+        optional: bool,
+        resolve_only: bool,
+    ) -> bool {
+        let Some(Expression::Identifier(identifier)) =
+            expression.map(Expression::without_parentheses)
+        else {
+            return false;
+        };
+        let Some(symbol) = require::referenced_symbol(identifier, self.semantic.scoping()) else {
+            return false;
+        };
+        let Some(parameter) = self.parameter_specifiers.get(&symbol).cloned() else {
+            return false;
+        };
+        let mut complete = !parameter.arguments.is_empty();
+        for argument in parameter.arguments {
+            if !require::specifiers(argument, self.semantic, |specifier| {
+                self.add(specifier, is_import, optional, resolve_only);
+            }) {
+                complete = false;
+                self.add_constant_module_path(argument, is_import, optional, resolve_only);
+            }
+        }
+        complete && parameter.confined
+    }
+
+    /// Record a computed path stored in a static object property. pnpm builds
+    /// `workerScriptPath: path.join(__dirname, "worker.js")` and its worker pool
+    /// later passes the field to `Worker`; the property is the only static edge.
+    fn worker_property(&mut self, property: &ObjectProperty<'_>) {
+        if property.key.is_computed() || require::property_key(&property.key).is_none() {
+            return;
+        }
+        let value = property.value.without_parentheses();
+        if matches!(
+            value,
+            Expression::CallExpression(_) | Expression::BinaryExpression(_)
+        ) {
+            self.record_worker_path(value);
+        }
+    }
+
+    /// Record a static path passed to a `Worker`-named constructor. The callee
+    /// may be a namespace member built by a lazy require, as in jest-worker.
+    fn worker_static_argument(&mut self, call: &NewExpression<'_>) {
+        if worker::constructor(call.callee.without_parentheses(), self.semantic)
+            && let Some(argument) = call.arguments.first().and_then(Argument::as_expression)
+        {
+            self.record_worker_path(argument);
+        }
+    }
+
+    fn record_worker_path(&mut self, expression: &Expression<'_>) {
+        let base = self.path.parent().unwrap_or_else(|| Path::new("/"));
+        let Some(path) = static_path::evaluate_rooted(expression, base, self.semantic) else {
+            return;
+        };
+        if thinpack_resolve::is_javascript(&path) && self.fs.is_file(&path) {
+            let optional = self.try_depth > 0;
+            self.worker_candidates
+                .entry(path)
+                .and_modify(|current| *current &= optional)
+                .or_insert(optional);
+        }
+    }
+
+    /// Add the worker candidates of a module that loads `worker_threads`.
+    fn record_worker_modules(&mut self) {
+        if !self.worker_threads {
+            return;
+        }
+        for (path, optional) in std::mem::take(&mut self.worker_candidates) {
+            self.add(path_specifier(&path), false, optional, false);
+        }
+    }
+
     /// Record the module a `new Worker(new URL(...))` call starts as a module
     /// edge, so the worker and everything it imports join the payload. The proof
     /// is the immutable `worker_threads.Worker` and `node:url` imports, the
@@ -1516,7 +1615,13 @@ impl<'a> VisitJs<'a> for SpecifierCollector<'a, '_> {
             self.add_specifier(js_string(literal.value), true);
         } else {
             self.record_bin_selection(&expression.source);
-            if !self.add_static_module_dir(&expression.source) {
+            let parameter = self.add_parameter_specifiers(
+                Some(&expression.source),
+                true,
+                self.try_depth > 0,
+                false,
+            );
+            if !parameter && !self.add_static_module_dir(&expression.source) {
                 self.warnings.push(Warning {
                     message: format!(
                         "{}: `import(...)` with a non-literal argument cannot be analyzed; add computed local files with `--include <path>` (relative to the project root)",
@@ -1589,8 +1694,14 @@ impl<'a> VisitJs<'a> for SpecifierCollector<'a, '_> {
 
     fn visit_new_expression(&mut self, expression: &NewExpression<'a>) {
         self.worker_entry(expression);
+        self.worker_static_argument(expression);
         self.dynamic_function(expression.span, &expression.callee, &expression.arguments);
         walk_js::walk_new_expression(self, expression);
+    }
+
+    fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
+        self.worker_property(property);
+        walk_js::walk_object_property(self, property);
     }
 }
 
@@ -3598,6 +3709,198 @@ mod tests {
                 analysis.warnings
             );
         }
+    }
+
+    #[test]
+    fn a_worker_path_computed_for_worker_threads_is_a_module() {
+        let fs = MemoryFs::new(&[
+            (
+                "/app/main.cjs",
+                "const path = require('path');\nconst workerThreads = require('worker_threads');\nconst options = { workerScriptPath: path.join(__dirname, 'worker.js') };\nnew workerThreads.Worker(options.workerScriptPath, { eval: false });\n",
+            ),
+            (
+                "/app/worker.js",
+                "const helper = require('./worker-helper.js');\nconsole.log(helper);\n",
+            ),
+            ("/app/worker-helper.js", "module.exports = 1;\n"),
+        ]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        for path in ["/app/worker.js", "/app/worker-helper.js"] {
+            let path = PathBuf::from(path);
+            assert!(analysis.files.contains(&path), "{analysis:?}");
+            assert!(analysis.required.contains(&path), "{analysis:?}");
+        }
+
+        let without_worker_threads = MemoryFs::new(&[(
+            "/app/main.cjs",
+            "const path = require('path');\nconst options = { workerScriptPath: path.join(__dirname, 'worker.js') };\nconsole.log(options);\n",
+        )]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &without_worker_threads).unwrap();
+        assert!(
+            !analysis
+                .files
+                .iter()
+                .any(|path| path == Path::new("/app/worker.js"))
+        );
+    }
+
+    #[test]
+    fn a_module_specifier_passed_through_a_same_file_call_is_followed() {
+        let fs = MemoryFs::new(&[
+            (
+                "/app/main.cjs",
+                "function load(module) { return require(module); }\nload('./plugin.js');\n",
+            ),
+            ("/app/plugin.js", "require('./plugin-helper.js');\n"),
+            ("/app/plugin-helper.js", "module.exports = 1;\n"),
+        ]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        for path in ["/app/plugin.js", "/app/plugin-helper.js"] {
+            assert!(
+                analysis
+                    .files
+                    .iter()
+                    .any(|candidate| candidate == Path::new(path)),
+                "{path}: {analysis:?}"
+            );
+        }
+        assert!(analysis.warnings.is_empty(), "{:?}", analysis.warnings);
+
+        let class = MemoryFs::new(&[
+            (
+                "/app/main.cjs",
+                "class Loader {\n  load(module) { return require(module); }\n  run() { return this.load('./plugin.js'); }\n}\nnew Loader().run();\n",
+            ),
+            ("/app/plugin.js", "module.exports = 1;\n"),
+        ]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &class).unwrap();
+        assert!(
+            analysis
+                .files
+                .iter()
+                .any(|path| path == Path::new("/app/plugin.js"))
+        );
+        assert!(analysis.warnings.is_empty(), "{:?}", analysis.warnings);
+    }
+
+    #[test]
+    fn an_escaping_wrapper_keeps_the_diagnostic() {
+        let fs = MemoryFs::new(&[
+            (
+                "/app/main.cjs",
+                "function load(module) { return require(module); }\nmodule.exports = load;\nload('./plugin.js');\n",
+            ),
+            ("/app/plugin.js", "module.exports = 1;\n"),
+        ]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        assert!(
+            analysis
+                .files
+                .iter()
+                .any(|path| path == Path::new("/app/plugin.js")),
+            "{analysis:?}"
+        );
+        assert!(
+            analysis
+                .warnings
+                .iter()
+                .any(|warning| warning.strict && warning.message.contains("`require(...)`")),
+            "{:?}",
+            analysis.warnings
+        );
+    }
+
+    #[test]
+    fn a_direct_worker_path_is_a_module() {
+        let fs = MemoryFs::new(&[
+            (
+                "/app/main.cjs",
+                "const path = require('path');\nconst workerThreads = require('worker_threads');\nnew workerThreads.Worker(path.join(__dirname, 'worker.js'));\n",
+            ),
+            ("/app/worker.js", "module.exports = 1;\n"),
+        ]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        assert!(
+            analysis
+                .files
+                .iter()
+                .any(|path| path == Path::new("/app/worker.js")),
+            "{analysis:?}"
+        );
+    }
+
+    #[test]
+    fn a_lazy_worker_namespace_wrapper_is_followed() {
+        let fs = MemoryFs::new(&[
+            (
+                "/app/main.cjs",
+                "const path = require('path');\nfunction _worker_threads() {\n  const data = require('worker_threads');\n  _worker_threads = function () { return data; };\n  return data;\n}\nnew (_worker_threads().Worker)(path.resolve(__dirname, './thread-child.js'));\n",
+            ),
+            ("/app/thread-child.js", "module.exports = 1;\n"),
+        ]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        assert!(
+            analysis
+                .files
+                .iter()
+                .any(|path| path == Path::new("/app/thread-child.js")),
+            "{analysis:?}"
+        );
+    }
+
+    #[test]
+    fn an_unrelated_worker_class_is_not_a_worker_thread() {
+        let fs = MemoryFs::new(&[
+            (
+                "/app/main.cjs",
+                "const path = require('path');\nrequire('worker_threads');\nclass Worker { constructor(script) { this.script = script; } }\nnew Worker(path.join(__dirname, 'not-a-worker.js'));\n",
+            ),
+            ("/app/not-a-worker.js", "module.exports = 1;\n"),
+        ]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        assert!(
+            analysis
+                .files
+                .iter()
+                .all(|path| path != Path::new("/app/not-a-worker.js")),
+            "{analysis:?}"
+        );
+    }
+
+    #[test]
+    fn a_global_capability_does_not_arm_the_worker_rule() {
+        let fs = MemoryFs::new(&[
+            (
+                "/app/main.cjs",
+                "const path = require('path');\nconst options = { workerScriptPath: path.join(__dirname, 'worker.js') };\nfetch('http://127.0.0.1/');\nconsole.log(options);\n",
+            ),
+            ("/app/worker.js", "module.exports = 1;\n"),
+        ]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        assert!(
+            analysis
+                .files
+                .iter()
+                .all(|path| path != Path::new("/app/worker.js")),
+            "{analysis:?}"
+        );
+    }
+
+    #[test]
+    fn a_dynamic_call_keeps_the_parameter_diagnostic() {
+        let fs = MemoryFs::new(&[(
+            "/app/main.cjs",
+            "function load(module) { return require(module); }\nload(process.argv[2]);\n",
+        )]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        assert!(
+            analysis
+                .warnings
+                .iter()
+                .any(|warning| warning.strict && warning.message.contains("`require(...)`")),
+            "{:?}",
+            analysis.warnings
+        );
     }
 
     #[test]

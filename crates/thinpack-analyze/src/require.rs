@@ -805,7 +805,7 @@ fn manifest_specifiers<'a>(
     manifests.get(&manifest)
 }
 
-fn is_runtime_require(expression: &Expression<'_>, semantic: &Semantic<'_>) -> bool {
+pub(super) fn is_runtime_require(expression: &Expression<'_>, semantic: &Semantic<'_>) -> bool {
     let Some(identifier) = expression.without_parentheses().get_identifier_reference() else {
         return false;
     };
@@ -936,4 +936,317 @@ fn is_esbuild_wrapper(expression: &Expression<'_>, semantic: &Semantic<'_>) -> b
         )
         && is_runtime_require(&left.argument, semantic)
         && is_runtime_require(&branch.consequent, semantic)
+}
+
+/// The call-site expressions a same-file function or class method passes for a
+/// parameter that it uses as a module specifier.
+///
+/// A wrapper such as `load(module) { return require(module) }` hides its target
+/// from the analyzer, but each direct call in this module still names one. Only
+/// the parameter's own references are inspected: the parameter has to be passed
+/// unchanged (no default, destructuring, write, or alias) to a module-load
+/// argument, and every collected expression comes from a direct call of the
+/// function. `confined` says whether the wrapper itself can only be called from
+/// this module; an escaping wrapper keeps the dynamic diagnostic even though its
+/// internal calls still contribute candidates.
+#[derive(Clone)]
+pub(super) struct ParameterArguments<'a> {
+    pub arguments: Vec<&'a Expression<'a>>,
+    pub confined: bool,
+}
+
+pub(super) fn parameter_specifiers<'a>(
+    semantic: &Semantic<'a>,
+) -> BTreeMap<SymbolId, ParameterArguments<'a>> {
+    let nodes = semantic.nodes();
+    let mut targets = BTreeMap::new();
+    for node in nodes.iter() {
+        let (formal, scope) = match node.kind() {
+            AstKind::Function(function) => (&function.params, function.scope_id.get()),
+            AstKind::ArrowFunctionExpression(function) => {
+                (&function.params, function.scope_id.get())
+            }
+            _ => continue,
+        };
+        if scope.is_some_and(|scope| semantic.scoping().scope_flags(scope).contains_direct_eval()) {
+            continue;
+        }
+        let confined_scope = !uses_arguments(node.id(), semantic);
+        for (index, parameter) in formal.items.iter().enumerate() {
+            if parameter.initializer.is_some() {
+                continue;
+            }
+            let BindingPattern::BindingIdentifier(binding) = &parameter.pattern else {
+                continue;
+            };
+            let Some(symbol) = binding.symbol_id.get() else {
+                continue;
+            };
+            if semantic.scoping().symbol_is_mutated(symbol)
+                || !semantic
+                    .symbol_references(symbol)
+                    .any(|reference| is_module_load_reference(reference, semantic))
+            {
+                continue;
+            }
+            let (arguments, confined) =
+                function_arguments(node.id(), index, semantic, confined_scope);
+            if !arguments.is_empty() {
+                targets.insert(
+                    symbol,
+                    ParameterArguments {
+                        arguments,
+                        confined,
+                    },
+                );
+            }
+        }
+    }
+    targets
+}
+
+/// Whether the function at `node_id` reads an implicit `arguments` object. A
+/// sloppy function's `arguments` aliases its parameters, so a write such as
+/// `arguments[0] = "other.js"` changes what a call's literal argument means.
+fn uses_arguments(node_id: oxc_semantic::NodeId, semantic: &Semantic<'_>) -> bool {
+    let scoping = semantic.scoping();
+    let Some(references) = scoping.root_unresolved_references().get("arguments") else {
+        return false;
+    };
+    let nodes = semantic.nodes();
+    references.iter().any(|&id| {
+        nodes
+            .ancestors(scoping.get_reference(id).node_id())
+            .any(|ancestor| ancestor.id() == node_id)
+    })
+}
+
+fn is_module_load_reference(reference: &Reference, semantic: &Semantic<'_>) -> bool {
+    let nodes = semantic.nodes();
+    let span = nodes.get_node(reference.node_id()).kind().span();
+    match nodes.parent_kind(reference.node_id()) {
+        AstKind::CallExpression(call) => {
+            call.arguments.first().is_some_and(|argument| {
+                argument
+                    .as_expression()
+                    .is_some_and(|argument| argument.without_parentheses().span() == span)
+            }) && is_module_load_callee(&call.callee, semantic)
+        }
+        AstKind::ImportExpression(expression) => {
+            expression.source.without_parentheses().span() == span
+        }
+        _ => false,
+    }
+}
+
+/// Whether `callee` is a runtime `require`, `module.require`,
+/// `require.resolve`, `createRequire(import.meta.url)`, or
+/// `process.getBuiltinModule`.
+fn is_module_load_callee(callee: &Expression<'_>, semantic: &Semantic<'_>) -> bool {
+    match callee.without_parentheses() {
+        Expression::Identifier(_) => is_runtime_require(callee, semantic),
+        Expression::CallExpression(call) => is_importer_require_call(call, semantic),
+        Expression::StaticMemberExpression(member) => match &member.object {
+            Expression::ImportMeta(_) => member.property.name == "resolve",
+            Expression::Identifier(object) => {
+                match (object.name.as_str(), member.property.name.as_str()) {
+                    (name, "resolve") => {
+                        name == "require"
+                            && (object.is_global_reference(semantic.scoping())
+                                || referenced_symbol(object, semantic.scoping()).is_some_and(
+                                    |symbol| {
+                                        initializer(symbol, semantic).is_some_and(|init| {
+                                            is_create_require_call(init, semantic)
+                                        })
+                                    },
+                                ))
+                    }
+                    ("module", "require") | ("process", "getBuiltinModule") => true,
+                    _ => false,
+                }
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The argument expressions every direct call of the function at `node_id`
+/// supplies at `index`, and whether the wrapper is confined to those calls.
+fn function_arguments<'a>(
+    node_id: oxc_semantic::NodeId,
+    index: usize,
+    semantic: &Semantic<'a>,
+    confined_scope: bool,
+) -> (Vec<&'a Expression<'a>>, bool) {
+    let nodes = semantic.nodes();
+    let function = nodes.get_node(node_id);
+    if let AstKind::MethodDefinition(method) = nodes.parent_kind(node_id) {
+        return (
+            method_arguments(method, index, node_id, semantic),
+            confined_scope && method_confined(method, node_id, semantic),
+        );
+    }
+    let symbol = match function.kind() {
+        AstKind::Function(function) => {
+            let binding = match nodes.parent_kind(node_id) {
+                AstKind::VariableDeclarator(declaration) => declaration
+                    .id
+                    .get_binding_identifier()
+                    .and_then(|identifier| identifier.symbol_id.get()),
+                _ => function.id.as_ref().and_then(|id| id.symbol_id.get()),
+            };
+            let Some(symbol) = binding else {
+                return (Vec::new(), false);
+            };
+            symbol
+        }
+        AstKind::ArrowFunctionExpression(_) => {
+            let AstKind::VariableDeclarator(declaration) = nodes.parent_kind(node_id) else {
+                return (Vec::new(), false);
+            };
+            let Some(symbol) = declaration
+                .id
+                .get_binding_identifier()
+                .and_then(|identifier| identifier.symbol_id.get())
+            else {
+                return (Vec::new(), false);
+            };
+            symbol
+        }
+        _ => return (Vec::new(), false),
+    };
+    (
+        direct_call_arguments(symbol, index, semantic),
+        confined_scope && function_confined(symbol, semantic),
+    )
+}
+
+fn function_confined(symbol: SymbolId, semantic: &Semantic<'_>) -> bool {
+    let scoping = semantic.scoping();
+    !is_exported(symbol, semantic)
+        && !scoping.symbol_is_mutated(symbol)
+        && scoping.symbol_redeclarations(symbol).is_empty()
+        && semantic
+            .symbol_references(symbol)
+            .all(|reference| is_direct_call_callee(reference, semantic))
+}
+
+/// Whether a class method can only be called through `this.<name>` in this
+/// module. An exported class, a subclass, a reassigned binding, or a class
+/// passed as a value can dispatch the method to another implementation.
+fn method_confined(
+    _method: &oxc_ast::ast::MethodDefinition<'_>,
+    node_id: oxc_semantic::NodeId,
+    semantic: &Semantic<'_>,
+) -> bool {
+    let nodes = semantic.nodes();
+    let Some(class_node) = nodes
+        .ancestors(node_id)
+        .find(|node| matches!(node.kind(), AstKind::Class(_)))
+    else {
+        return false;
+    };
+    if matches!(
+        nodes.parent_kind(class_node.id()),
+        AstKind::ExportDeclaration(_) | AstKind::ExportDefaultDeclaration(_)
+    ) {
+        return false;
+    }
+    let AstKind::Class(class) = class_node.kind() else {
+        return false;
+    };
+    let symbol = class
+        .id
+        .as_ref()
+        .and_then(|id| id.symbol_id.get())
+        .or_else(|| {
+            let AstKind::VariableDeclarator(declaration) = nodes.parent_kind(class_node.id())
+            else {
+                return None;
+            };
+            declaration
+                .id
+                .get_binding_identifier()
+                .and_then(|identifier| identifier.symbol_id.get())
+        });
+    let Some(symbol) = symbol else {
+        return false;
+    };
+    let scoping = semantic.scoping();
+    if scoping.symbol_is_mutated(symbol) || !scoping.symbol_redeclarations(symbol).is_empty() {
+        return false;
+    }
+    semantic.symbol_references(symbol).all(|reference| {
+        is_direct_new_callee(reference, semantic) || is_member_read(reference, semantic)
+    })
+}
+
+fn is_direct_new_callee(reference: &Reference, semantic: &Semantic<'_>) -> bool {
+    let nodes = semantic.nodes();
+    let AstKind::NewExpression(expression) = nodes.parent_kind(reference.node_id()) else {
+        return false;
+    };
+    let span = nodes.get_node(reference.node_id()).kind().span();
+    expression.callee.span() == span
+}
+
+fn direct_call_arguments<'a>(
+    symbol: SymbolId,
+    index: usize,
+    semantic: &Semantic<'a>,
+) -> Vec<&'a Expression<'a>> {
+    let nodes = semantic.nodes();
+    semantic
+        .symbol_references(symbol)
+        .filter(|reference| is_direct_call_callee(reference, semantic))
+        .filter_map(|reference| {
+            let AstKind::CallExpression(call) = nodes.parent_kind(reference.node_id()) else {
+                return None;
+            };
+            call_argument(call, index)
+        })
+        .collect()
+}
+
+/// Calls of `this.<method>(...)` in the method's own class body. A method has no
+/// binding symbol of its own, so the name and the containing class body stand in
+/// for it.
+fn method_arguments<'a>(
+    method: &oxc_ast::ast::MethodDefinition<'a>,
+    index: usize,
+    node_id: oxc_semantic::NodeId,
+    semantic: &Semantic<'a>,
+) -> Vec<&'a Expression<'a>> {
+    let Some(name) = property_key(&method.key) else {
+        return Vec::new();
+    };
+    let nodes = semantic.nodes();
+    let Some(class) = nodes
+        .ancestors(node_id)
+        .find(|node| matches!(node.kind(), AstKind::ClassBody(_)))
+    else {
+        return Vec::new();
+    };
+    let span = class.kind().span();
+    nodes
+        .iter()
+        .filter(|node| span.start <= node.kind().span().start && node.kind().span().end <= span.end)
+        .filter_map(|node| {
+            let AstKind::CallExpression(call) = node.kind() else {
+                return None;
+            };
+            let Expression::StaticMemberExpression(member) = call.callee.without_parentheses()
+            else {
+                return None;
+            };
+            (member.property.name == name
+                && matches!(
+                    member.object.without_parentheses(),
+                    Expression::ThisExpression(_)
+                ))
+            .then(|| call_argument(call, index))
+            .flatten()
+        })
+        .collect()
 }

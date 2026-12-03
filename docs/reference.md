@@ -161,15 +161,22 @@ thinpack pack node_modules/@marp-team/marp-cli/marp-cli.js \
 ./marp --no-stdin -o slides.html slides.md
 ```
 
-For webpack 5.102.1 and webpack-cli 6.0.1, production and lazy-chunk builds
-need the CLI plugin and the worker script. The plugin pulls in webpack itself:
+For webpack 5.102.1 and webpack-cli 6.0.1, production and lazy-chunk builds work without
+manual flags. The CLI loads its plugin through `tryRequireThenImport`, a same-file method
+whose parameter is the module request; the literal arguments of its direct calls join the
+graph. That carries the CLI plugin and webpack itself, and the worker script follows the
+worker rule below:
 
 ```sh
-thinpack pack node_modules/webpack/bin/webpack.js \
-  --include node_modules/webpack-cli/lib/plugins/cli-plugin.js \
-  --include node_modules/jest-worker/build/workers/threadChild.js -o webpack
+thinpack pack node_modules/webpack/bin/webpack.js -o webpack
 ./webpack --config webpack.config.js
 ```
+
+The same rule follows a `require`, `require.resolve`, or `import` through a same-file
+function or class-method parameter: every direct call in the module supplies one literal
+target. An exported or reassigned wrapper keeps its warning, and a parameter reached from
+outside the module stays unknown. Object-literal methods are not covered; use a function or
+a class method.
 
 A worker started from a module-relative `new URL('./worker.js', import.meta.url)` is a
 static module edge when the `Worker` and `URL` constructors are static named imports of
@@ -178,21 +185,19 @@ every module it imports join the payload. The worker must be inside the project 
 options are followed only when they cannot set `eval: true`. A bare `URL` proves nothing
 because `globalThis.URL` is writable; neither does a `require` or a namespace import.
 
-A worker script the proof above cannot name — because runtime state chooses it, or because
-it is built with a bare `URL` or a `require` — can leave no static edge for the analyzer to
-follow; packing then emits no warning about it. Add it with `--include`; the file lands at
-the `/app` path the worker opens. pnpm 10.34.9 builds `path.join(__dirname, "worker.js")`,
-stores it in its worker pool, and constructs `new Worker()` from that field; in the payload
-`__dirname` is `/app/node_modules/pnpm/dist`:
+A module whose own source loads `worker_threads` also carries an existing JavaScript file
+named by a rooted `path.join`/`path.resolve` expression when it is either the first argument
+of a `Worker`-named constructor, or the value of a static object property. This covers
+wrappers that store the script in an options object: pnpm 10.34.9 builds
+`path.join(__dirname, "worker.js")`, stores it in its worker pool, and constructs
+`new Worker()` from that field; packaging `node_modules/pnpm/bin/pnpm.cjs` carries
+`dist/worker.js`, and an offline install links dependencies. jest-worker's
+`path().resolve(__dirname, './threadChild.js')` follows the same rule. A capability that
+merely pulls `worker_threads` into the closure, such as the `fetch` bundle, does not arm it.
 
-```sh
-thinpack pack node_modules/pnpm/bin/pnpm.cjs \
-  --include node_modules/pnpm/dist/worker.js -o pnpm
-```
-
-Without the worker, `./pnpm install --offline` exits with status 0 without linking
-dependencies, as Node does with the same file missing; `./pnpm list --json --depth=0`
-reports no dependencies.
+A worker script selected by runtime state, or built from a path the analyzer cannot
+evaluate, can leave no static edge to follow; packing then emits no warning about it. Add it
+with `--include`; the file lands at the `/app` path the worker opens.
 
 The optionality of a guarded `require`/`import()` or an `optionalDependencies` entry extends
 through the static dependencies it reaches: a missing module there becomes a warning, and the
