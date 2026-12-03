@@ -326,6 +326,10 @@ for adding a module.
 - No N-API or native addon loading; code that needs native code goes through `node:ffi`.
   Jest 30.2.0's defaults (`jest-environment-node`, `jest-circus/runner`) are packed by the
   constant rule, but its `unrs-resolver` native addon still requires Node; run Jest under Node.
+- QuickJS stores a lexical scope id in 16 bits. AJV's standalone validator for a large
+  schema creates more than 65,535 scopes in one function; Serverless 3.40.0 then fails with
+  `ReferenceError: data911 is not defined`. The engine needs a wider scope operand or an
+  explicit limit error.
 - `crypto` key material covers RSA/RSA-PSS, EC (P-256/P-384/P-521/secp256k1), Ed25519 and
   X25519, plus secret keys from `createSecretKey` for HMAC, ciphers and HKDF. DSA, DH,
   Ed448 and X448 keys are rejected; encrypted PKCS#1/SEC1 PEM is not supported (PKCS#8
