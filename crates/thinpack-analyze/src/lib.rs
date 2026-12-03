@@ -1,3 +1,4 @@
+mod constants;
 mod require;
 mod static_path;
 mod typescript;
@@ -326,6 +327,7 @@ pub fn analyze_roots_with(
             // deliberately excluded here: `record_builtin` decides whether to link an
             // optional builtin from the reference itself.
             let direct_optional = usage.optional
+                || is_dependency_metadata(&specifier, is_import)
                 || thinpack_resolve::is_optional_dependency(&specifier, &optional_dependencies);
             if record_builtin(
                 &specifier,
@@ -400,6 +402,18 @@ pub fn analyze_roots_with(
         stripped: output.stripped,
         warnings: output.warnings,
     })
+}
+
+/// A dependency's `package.json` is metadata a program may probe: version
+/// checks and feature detection handle its absence, and a config branch that
+/// never runs must not stop the pack. The app's own relative manifests stay
+/// required.
+fn is_dependency_metadata(specifier: &str, is_import: bool) -> bool {
+    !is_import
+        && specifier.ends_with("/package.json")
+        && !specifier.starts_with('.')
+        && !specifier.starts_with('#')
+        && !Path::new(specifier).is_absolute()
 }
 
 fn include_selected_bins(
@@ -805,6 +819,7 @@ fn parse_specifiers(
         .map(|late_import| late_import.span)
         .collect();
     let parameter_specifiers = require::parameter_specifiers(&semantic);
+    let constants = constants::Constants::collect(&parsed.program, &semantic);
     let mut collector = SpecifierCollector {
         path,
         specifiers: BTreeMap::new(),
@@ -818,6 +833,9 @@ fn parse_specifiers(
         worker_threads: false,
         worker_candidates: BTreeMap::new(),
         parameter_specifiers,
+        constants,
+        dependency_constants: BTreeMap::new(),
+        dependencies_loaded: false,
         warnings: &mut output.warnings,
         data_files: &mut output.data_files,
         static_dirs: &mut output.static_dirs,
@@ -922,6 +940,10 @@ struct SpecifierCollector<'a, 's> {
     /// Parameters of same-file functions and methods used as module specifiers,
     /// with the argument every direct call passes for them.
     parameter_specifiers: BTreeMap<SymbolId, require::ParameterArguments<'a>>,
+    /// Literal properties of this module and its direct relative dependencies.
+    constants: constants::Constants,
+    dependency_constants: BTreeMap<PathBuf, BTreeMap<String, BTreeSet<String>>>,
+    dependencies_loaded: bool,
     warnings: &'s mut Vec<Warning>,
     data_files: &'s mut BTreeSet<PathBuf>,
     static_dirs: &'s mut BTreeMap<PathBuf, StaticDir>,
@@ -1091,7 +1113,7 @@ impl<'a> SpecifierCollector<'a, '_> {
         let expression = argument.as_expression();
         let optional = optional || self.try_depth > 0;
         let mut resolved = Vec::new();
-        let complete = expression.is_some_and(|argument| {
+        let mut complete = expression.is_some_and(|argument| {
             if resolve_only
                 && let Some(specifier) = require::static_string(argument, self.semantic)
                 && specifier.ends_with("/package.json")
@@ -1107,6 +1129,15 @@ impl<'a> SpecifierCollector<'a, '_> {
                 self.add(specifier, is_import, optional, resolve_only);
             }) || self.add_constant_module_path(argument, is_import, optional, resolve_only)
         });
+        if !complete && let Some(argument) = expression {
+            complete = self.add_constant_specifiers(
+                argument,
+                is_import,
+                optional,
+                resolve_only,
+                &mut resolved,
+            );
+        }
         if complete && resolve_only {
             self.record_manifest_binding(call, &resolved);
         }
@@ -1222,6 +1253,9 @@ impl<'a> SpecifierCollector<'a, '_> {
             self.record_asset(path);
             return;
         }
+        if self.record_constant_asset(call) {
+            return;
+        }
         if !fs_call {
             return;
         }
@@ -1231,6 +1265,72 @@ impl<'a> SpecifierCollector<'a, '_> {
         for path in self.function_asset_paths(call.node_id.get(), argument) {
             self.record_asset(path);
         }
+    }
+
+    /// Record an asset whose path reads a constant from a plain object literal.
+    /// Each candidate value that names a real file is kept; a value that names
+    /// nothing is just a property that is not a path.
+    fn record_constant_asset(&mut self, call: &CallExpression<'_>) -> bool {
+        let Some(argument) = call.arguments.first().and_then(Argument::as_expression) else {
+            return false;
+        };
+        let base = self.path.parent().unwrap_or_else(|| Path::new("/"));
+        let properties = static_path::unresolved_member_properties(argument, base, self.semantic);
+        let mut found = false;
+        for property in properties {
+            for value in self.constant_values(&property) {
+                let Some(path) = static_path::evaluate_with_member(
+                    argument,
+                    base,
+                    self.semantic,
+                    &property,
+                    &value,
+                ) else {
+                    continue;
+                };
+                if self.fs.is_file(&path) {
+                    self.record_asset(path);
+                    found = true;
+                }
+            }
+        }
+        found
+    }
+
+    /// The literal values a property has in this module or a direct relative
+    /// dependency. Local values take precedence; a dependency is read only when
+    /// the module itself has no such property.
+    fn local_constant_values(&self, property: &str) -> Vec<String> {
+        self.constants
+            .local
+            .get(property)
+            .map(|values| values.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn constant_values(&mut self, property: &str) -> Vec<String> {
+        let local = self.local_constant_values(property);
+        if !local.is_empty() {
+            return local;
+        }
+        if !self.dependencies_loaded {
+            self.dependencies_loaded = true;
+            for specifier in self.constants.specifiers.clone() {
+                let Some(path) = constants::dependency_file(&specifier, self.path, self.fs) else {
+                    continue;
+                };
+                self.dependency_constants
+                    .entry(path.clone())
+                    .or_insert_with(|| constants::read(&path, self.fs));
+            }
+        }
+        let mut values = BTreeSet::new();
+        for module in self.dependency_constants.values() {
+            if let Some(found) = module.get(property) {
+                values.extend(found.iter().cloned());
+            }
+        }
+        values.into_iter().collect()
     }
 
     /// Whether the function at `node_id` reads an implicit `arguments` object. A
@@ -1343,13 +1443,87 @@ impl<'a> SpecifierCollector<'a, '_> {
         resolve_only: bool,
     ) -> bool {
         let base = self.path.parent().unwrap_or_else(|| Path::new("/"));
-        let Some(path) =
-            static_path::evaluate_rooted(module_target(expression), base, self.semantic)
-        else {
+        let target = module_target(expression);
+        let Some(path) = static_path::evaluate_rooted(target, base, self.semantic) else {
             return false;
         };
-        self.add(path_specifier(&path), is_import, optional, resolve_only);
+        let specifier = path_specifier(&path);
+        // A path that reads a constant carries a name-matched guess. Only a
+        // resolvable target may become required; a stale value must not fail a
+        // pack that used to succeed with a warning.
+        if !static_path::unresolved_member_properties(target, base, self.semantic).is_empty()
+            && !constants::resolves(&specifier, self.path, self.fs)
+        {
+            return false;
+        }
+        self.add(specifier, is_import, optional, resolve_only);
         true
+    }
+
+    /// Add a module target whose specifier reads a constant from a plain object
+    /// literal. Only values that resolve are added: a property can hold a
+    /// description next to the module name, and that value is not a target.
+    fn add_constant_specifiers(
+        &mut self,
+        argument: &Expression<'_>,
+        is_import: bool,
+        optional: bool,
+        resolve_only: bool,
+        resolved: &mut Vec<String>,
+    ) -> bool {
+        let base = self.path.parent().unwrap_or_else(|| Path::new("/"));
+        let properties = static_path::unresolved_member_properties(argument, base, self.semantic);
+        let semantic = self.semantic;
+        let path = self.path;
+        let mut added = false;
+        for property in properties {
+            // A module target must come from a stable binding in this module; a
+            // dependency could mutate its exported object after the literal.
+            for value in self.local_constant_values(&property) {
+                require::specifiers_with_member(
+                    argument,
+                    semantic,
+                    &property,
+                    &value,
+                    |specifier| {
+                        if thinpack_caps::module_for_builtin(&specifier).is_some()
+                            || constants::resolves(&specifier, path, self.fs)
+                        {
+                            if resolve_only {
+                                resolved.push(specifier.clone());
+                            }
+                            self.add(specifier, is_import, optional, resolve_only);
+                            added = true;
+                        }
+                    },
+                );
+                // A bare member value is a module name, not a path below this
+                // module. Only a computed path, or an absolute value, names a
+                // file here.
+                let bare_member = matches!(
+                    argument.without_parentheses(),
+                    Expression::StaticMemberExpression(_)
+                );
+                if (!bare_member || Path::new(&value).is_absolute())
+                    && let Some(candidate) = static_path::evaluate_with_member(
+                        argument, base, semantic, &property, &value,
+                    )
+                {
+                    let specifier = path_specifier(&candidate);
+                    // A constant is a name-matched guess; only a resolvable
+                    // target may become required, or a stale value would fail
+                    // a pack that used to succeed with a warning.
+                    if constants::resolves(&specifier, path, self.fs) {
+                        if resolve_only {
+                            resolved.push(specifier.clone());
+                        }
+                        self.add(specifier, is_import, optional, resolve_only);
+                        added = true;
+                    }
+                }
+            }
+        }
+        added
     }
 
     /// Add the module candidates a parameter carries from direct calls of its
@@ -1499,6 +1673,7 @@ impl<'a> SpecifierCollector<'a, '_> {
             return;
         }
         let Some(path) = self.static_path_argument(call) else {
+            self.record_constant_directory(call);
             return;
         };
         if self.fs.is_dir(&path) {
@@ -1507,6 +1682,36 @@ impl<'a> SpecifierCollector<'a, '_> {
                 .and_modify(|filter| filter.merge(&StaticDir::enumerated()))
                 .or_insert_with(StaticDir::enumerated);
         }
+    }
+
+    fn record_constant_directory(&mut self, call: &CallExpression<'_>) -> bool {
+        let Some(argument) = call.arguments.first().and_then(Argument::as_expression) else {
+            return false;
+        };
+        let base = self.path.parent().unwrap_or_else(|| Path::new("/"));
+        let properties = static_path::unresolved_member_properties(argument, base, self.semantic);
+        let mut found = false;
+        for property in properties {
+            for value in self.constant_values(&property) {
+                let Some(path) = static_path::evaluate_with_member(
+                    argument,
+                    base,
+                    self.semantic,
+                    &property,
+                    &value,
+                ) else {
+                    continue;
+                };
+                if self.fs.is_dir(&path) {
+                    self.static_dirs
+                        .entry(path)
+                        .and_modify(|filter| filter.merge(&StaticDir::enumerated()))
+                        .or_insert_with(StaticDir::enumerated);
+                    found = true;
+                }
+            }
+        }
+        found
     }
 
     /// Whether `call` invokes one of `direct` on a proven `fs` binding, or one of
@@ -1620,6 +1825,12 @@ impl<'a> VisitJs<'a> for SpecifierCollector<'a, '_> {
                 true,
                 self.try_depth > 0,
                 false,
+            ) || self.add_constant_specifiers(
+                &expression.source,
+                true,
+                self.try_depth > 0,
+                false,
+                &mut Vec::new(),
             );
             if !parameter && !self.add_static_module_dir(&expression.source) {
                 self.warnings.push(Warning {
@@ -3868,6 +4079,68 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_constant_path_does_not_fail_the_pack() {
+        let fs = MemoryFs::new(&[(
+            "/app/main.cjs",
+            "const path = require('path');\nconst constants = { entry: './missing.js' };\nrequire(path.join(__dirname, constants.entry));\n",
+        )]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        assert!(
+            analysis
+                .files
+                .iter()
+                .all(|path| path != Path::new("/app/missing.js")),
+            "{analysis:?}"
+        );
+        assert!(
+            analysis
+                .warnings
+                .iter()
+                .any(|warning| warning.strict && warning.message.contains("`require(...)`")),
+            "{:?}",
+            analysis.warnings
+        );
+    }
+
+    #[test]
+    fn direct_eval_does_not_approve_a_constant_asset() {
+        let fs = MemoryFs::new(&[
+            (
+                "/app/main.cjs",
+                "const fs = require('fs');\nconst path = require('path');\nconst opts = { BANNER: './lib/motd' };\neval(\"opts.BANNER = './lib/evil'\");\nfs.readFileSync(path.join(__dirname, opts.BANNER));\n",
+            ),
+            ("/app/lib/motd", "banner\n"),
+            ("/app/lib/evil", "evil\n"),
+        ]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        assert!(
+            !analysis.data_files.contains(Path::new("/app/lib/motd")),
+            "{analysis:?}"
+        );
+    }
+
+    #[test]
+    fn an_existing_dependency_manifest_is_still_required() {
+        let fs = MemoryFs::new(&[
+            (
+                "/app/main.cjs",
+                "const pkg = require('dep/package.json');\nconsole.log(pkg.version);\n",
+            ),
+            (
+                "/app/node_modules/dep/package.json",
+                "{\"name\":\"dep\",\"version\":\"1.0.0\"}\n",
+            ),
+        ]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        assert!(
+            analysis
+                .files
+                .contains(&PathBuf::from("/app/node_modules/dep/package.json")),
+            "{analysis:?}"
+        );
+    }
+
+    #[test]
     fn a_global_capability_does_not_arm_the_worker_rule() {
         let fs = MemoryFs::new(&[
             (
@@ -3882,6 +4155,71 @@ mod tests {
                 .files
                 .iter()
                 .all(|path| path != Path::new("/app/worker.js")),
+            "{analysis:?}"
+        );
+    }
+
+    #[test]
+    fn a_specifier_read_from_a_plain_object_is_followed() {
+        let fs = MemoryFs::new(&[
+            (
+                "/app/main.cjs",
+                "const defaults = { testEnvironment: 'jest-environment-node', description: 'The test environment to use' };\nmodule.exports = defaults;\nrequire.resolve(defaults.testEnvironment);\n",
+            ),
+            (
+                "/app/node_modules/jest-environment-node/package.json",
+                "{\"name\":\"jest-environment-node\",\"main\":\"build/index.js\"}\n",
+            ),
+            (
+                "/app/node_modules/jest-environment-node/build/index.js",
+                "module.exports = 1;\n",
+            ),
+        ]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        let entry = PathBuf::from("/app/node_modules/jest-environment-node/build/index.js");
+        assert!(analysis.data_files.contains(&entry), "{analysis:?}");
+        assert!(
+            !analysis
+                .files
+                .iter()
+                .chain(&analysis.data_files)
+                .any(|path| path.ends_with("jest-environment-node")),
+            "{analysis:?}"
+        );
+    }
+
+    #[test]
+    fn a_path_read_from_a_plain_object_is_an_asset() {
+        let fs = MemoryFs::new(&[
+            (
+                "/app/main.cjs",
+                "const fs = require('fs');\nconst path = require('path');\nconst constants = { BANNER: './lib/motd' };\nfs.readFileSync(path.join(__dirname, constants.BANNER));\n",
+            ),
+            ("/app/lib/motd", "banner\n"),
+        ]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        assert!(
+            analysis.data_files.contains(Path::new("/app/lib/motd")),
+            "{analysis:?}"
+        );
+    }
+
+    #[test]
+    fn a_path_read_from_a_relative_dependency_constant_is_an_asset() {
+        let fs = MemoryFs::new(&[
+            (
+                "/app/main.cjs",
+                "const fs = require('fs');\nconst path = require('path');\nconst options = require('./options.js');\nfs.readFileSync(path.join(__dirname, options.BANNER));\n",
+            ),
+            (
+                "/app/options.js",
+                "module.exports = { BANNER: './lib/motd' };\n",
+            ),
+            ("/app/lib/motd", "banner\n"),
+        ]);
+        let analysis = analyze(Path::new("/app/main.cjs"), &fs).unwrap();
+        assert!(
+            analysis.data_files.contains(Path::new("/app/lib/motd")),
             "{analysis:?}"
         );
     }

@@ -34,6 +34,28 @@ pub trait FileSystem {
     }
 }
 
+impl<T: FileSystem + ?Sized> FileSystem for &T {
+    fn is_file(&self, path: &Path) -> bool {
+        (*self).is_file(path)
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        (*self).is_dir(path)
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        (*self).read(path)
+    }
+
+    fn format_override(&self, path: &Path) -> Option<Format> {
+        (*self).format_override(path)
+    }
+
+    fn custom_conditions(&self) -> &[String] {
+        (*self).custom_conditions()
+    }
+}
+
 #[derive(Debug)]
 pub struct HostFs;
 
