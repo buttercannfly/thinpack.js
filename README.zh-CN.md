@@ -6,9 +6,20 @@
 
 <p align="center">把 Node.js 程序打包成单个可执行文件。用户运行时无需另外安装 Node.js、Bun 或 npm。</p>
 
-<p align="center"><a href="README.md">English</a> | <b>简体中文</b></p>
+<p align="center"><a href="README.md">English</a> | <b>简体中文</b> | <a href="https://thinpack.dev/zh">官网与交互式跑分</a></p>
 
-[![CI](https://github.com/thinpack-js/thinpack.js/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/thinpack-js/thinpack.js/actions/workflows/ci.yml)
+<p align="center">
+  <a href="https://github.com/thinpack-js/thinpack.js/actions/workflows/ci.yml"><img src="https://github.com/thinpack-js/thinpack.js/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/thinpack-js/thinpack.js/releases/latest"><img src="https://img.shields.io/github/v/release/thinpack-js/thinpack.js?color=059669" alt="Latest Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
+  <a href="https://thinpack.dev/zh"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-thinpack.dev%2Fzh-0f172a" alt="中文官网"></a>
+</p>
+
+<p align="center">
+  <a href="https://thinpack.dev/zh">
+    <img src="docs/assets/benchmark-size.svg" alt="Thinpack.js 与 Bun、Node SEA 在 Linux x86_64 下的单文件体积对比" width="820">
+  </a>
+</p>
 
 ## 快速开始
 
@@ -39,6 +50,7 @@ Windows x64 用户，请下载并解压[对应的发布包](https://github.com/t
 
 Thinpack 支持许多 Node.js API，但不能完全替代 Node.js，也不能加载 Node 原生扩展。额外资源文件或运行时才确定路径的本地导入，可以用 `--include <path>` 加入包内，路径相对于项目根目录。选择包的配置文件（例如 Babel 的 `.babelrc`）也需要一并加入包内；包内副本位于 `/app` 下，而不是当前目录。参见 [Babel 示例（英文）](docs/reference.md#commands)。分发前，请在每个目标平台上验证常用命令。
 
+- [官网、交互式基准对比与架构说明](https://thinpack.dev/zh)
 - [用 GitHub Actions 发布你的应用（英文）](docs/github-actions.md)
 - [下载、引擎选项与命令行参数（英文）](docs/reference.md)
 - [Node.js 兼容性限制（英文）](docs/reference.md#known-limits)
