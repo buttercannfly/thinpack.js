@@ -1,86 +1,147 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="860" height="456" viewBox="0 0 860 456" role="img" aria-label="Standalone executable size comparison: Thinpack.js vs Bun vs Node SEA on Linux x86_64">
-  <rect width="860" height="456" rx="16" fill="#0f172a"/>
-  <rect x="1" y="1" width="858" height="454" rx="15" fill="none" stroke="#1e293b" stroke-width="2"/>
-  <text x="28" y="38" fill="#f8fafc" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="19" font-weight="700">Standalone Executable Size on Linux x86_64 (Lower is Better)</text>
-  <text x="28" y="60" fill="#94a3b8" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12">QuickJS + --rebuild capability trimming vs Bun 1.4.4 --compile vs Node 26.8.1 SEA (docs/benchmarks.md)</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="520" viewBox="0 0 920 520" role="img" aria-label="Standalone executable size and compatibility comparison: Thinpack.js vs Bun vs Node SEA on Linux x86_64">
+  <defs>
+    <linearGradient id="topAccent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="60%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <rect width="920" height="520" rx="16" fill="#070c14"/>
+  <rect x="1" y="1" width="918" height="518" rx="15" fill="none" stroke="#1e293b" stroke-width="2"/>
+  <rect x="28" y="16" width="864" height="3" rx="1.5" fill="url(#topAccent)"/>
+
+  <text x="28" y="46" fill="#f8fafc" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="20" font-weight="800">Standalone Node.js Executables on Linux x86_64 (Smaller is Better)</text>
+  <text x="28" y="68" fill="#94a3b8" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12.5">QuickJS + --rebuild capability trimming vs Bun 1.4.4 --compile vs Node 26.8.1 SEA (docs/benchmarks.md)</text>
+
   <g font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12">
-    <rect x="28" y="75" width="12" height="10" rx="2" fill="#10b981"/>
-    <text x="46" y="84" fill="#34d399" font-weight="600">Thinpack (QuickJS)</text>
-    <rect x="186" y="75" width="12" height="10" rx="2" fill="#64748b"/>
-    <text x="204" y="84" fill="#cbd5e1">Bun --compile</text>
-    <rect x="316" y="75" width="12" height="10" rx="2" fill="#475569"/>
-    <text x="334" y="84" fill="#94a3b8">Node.js SEA (MiB)</text>
+    <rect x="28" y="84" width="12" height="10" rx="2" fill="#10b981"/>
+    <text x="46" y="93" fill="#34d399" font-weight="700">Thinpack (QuickJS, all 6 CLIs run)</text>
+    <rect x="284" y="84" width="12" height="10" rx="2" fill="#64748b"/>
+    <text x="302" y="93" fill="#cbd5e1">Bun --compile</text>
+    <rect x="412" y="84" width="12" height="10" rx="2" fill="#475569"/>
+    <text x="430" y="93" fill="#94a3b8">Node SEA</text>
+    <text x="847" y="93" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">SEA Runs?</text>
   </g>
+  <line x1="28" y1="106" x2="892" y2="106" stroke="#1e293b" stroke-width="1"/>
   
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
-    <text x="28" y="122" fill="#e2e8f0" font-size="13" font-weight="600">Hello World</text>
-    <rect x="164" y="104" width="14" height="10" rx="3" fill="#10b981"/>
-    <text x="186" y="113" fill="#34d399" font-size="11" font-weight="700">4.03 MiB</text>
-    <rect x="164" y="117" width="372" height="7" rx="2" fill="#64748b"/>
-    <text x="544" y="123" fill="#94a3b8" font-size="10">104.1</text>
-    <rect x="164" y="127" width="514" height="7" rx="2" fill="#475569"/>
-    <text x="686" y="133" fill="#94a3b8" font-size="10">143.7</text>
+    <text x="28" y="148" fill="#f1f5f9" font-size="13" font-weight="700">Hello World</text>
+    <rect x="166" y="128" width="14" height="12" rx="3" fill="#10b981"/>
+    <text x="188" y="138" fill="#34d399" font-size="11.5" font-weight="700">4.03 MiB</text>
+    <rect x="254" y="127" width="84" height="15" rx="4" fill="rgba(16,185,129,0.16)" stroke="rgba(52,211,153,0.45)" stroke-width="1"/>
+    <text x="296" y="138" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-weight="700">25.8x smaller</text>
+
+    <rect x="166" y="143" width="347" height="8" rx="2" fill="#64748b"/>
+    <text x="521" y="150" fill="#cbd5e1" font-size="10">104.1 MiB</text>
+
+    <rect x="166" y="154" width="479" height="8" rx="2" fill="#475569"/>
+    <text x="653" y="161" fill="#94a3b8" font-size="10">143.7 MiB</text>
+
+    <rect x="802" y="134" width="90" height="22" rx="6" fill="rgba(16,185,129,0.14)"/>
+    <text x="847" y="149" text-anchor="middle" fill="#34d399" font-size="10.5" font-weight="700">✓ runs</text>
   </g>
 
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
-    <text x="28" y="167" fill="#e2e8f0" font-size="13" font-weight="600">js-yaml@5.5</text>
-    <rect x="164" y="149" width="21" height="10" rx="3" fill="#10b981"/>
-    <text x="193" y="158" fill="#34d399" font-size="11" font-weight="700">5.80 MiB</text>
-    <rect x="164" y="162" width="373" height="7" rx="2" fill="#64748b"/>
-    <text x="545" y="168" fill="#94a3b8" font-size="10">104.3</text>
-    <rect x="164" y="172" width="514" height="7" rx="2" fill="#475569"/>
-    <text x="686" y="178" fill="#94a3b8" font-size="10">143.8</text>
+    <text x="28" y="198" fill="#f1f5f9" font-size="13" font-weight="700">js-yaml@5.5</text>
+    <rect x="166" y="178" width="19" height="12" rx="3" fill="#10b981"/>
+    <text x="193" y="188" fill="#34d399" font-size="11.5" font-weight="700">5.80 MiB</text>
+    <rect x="259" y="177" width="84" height="15" rx="4" fill="rgba(16,185,129,0.16)" stroke="rgba(52,211,153,0.45)" stroke-width="1"/>
+    <text x="301" y="188" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-weight="700">18.0x smaller</text>
+
+    <rect x="166" y="193" width="348" height="8" rx="2" fill="#64748b"/>
+    <text x="522" y="200" fill="#cbd5e1" font-size="10">104.3 MiB</text>
+
+    <rect x="166" y="204" width="479" height="8" rx="2" fill="#6e283b"/>
+    <text x="653" y="211" fill="#94a3b8" font-size="10">143.8 MiB</text>
+
+    <rect x="802" y="184" width="90" height="22" rx="6" fill="rgba(244,63,94,0.14)"/>
+    <text x="847" y="199" text-anchor="middle" fill="#fb7185" font-size="10.5" font-weight="700">✗ fails</text>
   </g>
 
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
-    <text x="28" y="212" fill="#e2e8f0" font-size="13" font-weight="600">terser@5.51</text>
-    <rect x="164" y="194" width="22" height="10" rx="3" fill="#10b981"/>
-    <text x="194" y="203" fill="#34d399" font-size="11" font-weight="700">6.06 MiB</text>
-    <rect x="164" y="207" width="377" height="7" rx="2" fill="#64748b"/>
-    <text x="549" y="213" fill="#94a3b8" font-size="10">105.4</text>
-    <rect x="164" y="217" width="518" height="7" rx="2" fill="#475569"/>
-    <text x="690" y="223" fill="#94a3b8" font-size="10">144.9</text>
+    <text x="28" y="248" fill="#f1f5f9" font-size="13" font-weight="700">terser@5.51</text>
+    <rect x="166" y="228" width="20" height="12" rx="3" fill="#10b981"/>
+    <text x="194" y="238" fill="#34d399" font-size="11.5" font-weight="700">6.06 MiB</text>
+    <rect x="260" y="227" width="84" height="15" rx="4" fill="rgba(16,185,129,0.16)" stroke="rgba(52,211,153,0.45)" stroke-width="1"/>
+    <text x="302" y="238" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-weight="700">17.4x smaller</text>
+
+    <rect x="166" y="243" width="351" height="8" rx="2" fill="#64748b"/>
+    <text x="525" y="250" fill="#cbd5e1" font-size="10">105.4 MiB</text>
+
+    <rect x="166" y="254" width="483" height="8" rx="2" fill="#475569"/>
+    <text x="657" y="261" fill="#94a3b8" font-size="10">144.9 MiB</text>
+
+    <rect x="802" y="234" width="90" height="22" rx="6" fill="rgba(16,185,129,0.14)"/>
+    <text x="847" y="249" text-anchor="middle" fill="#34d399" font-size="10.5" font-weight="700">✓ runs</text>
   </g>
 
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
-    <text x="28" y="257" fill="#e2e8f0" font-size="13" font-weight="600">eslint@10.15</text>
-    <rect x="164" y="239" width="25" height="10" rx="3" fill="#10b981"/>
-    <text x="197" y="248" fill="#34d399" font-size="11" font-weight="700">6.93 MiB</text>
-    <rect x="164" y="252" width="383" height="7" rx="2" fill="#64748b"/>
-    <text x="555" y="258" fill="#94a3b8" font-size="10">107.2</text>
-    <rect x="164" y="262" width="527" height="7" rx="2" fill="#475569"/>
-    <text x="699" y="268" fill="#94a3b8" font-size="10">147.3</text>
+    <text x="28" y="298" fill="#f1f5f9" font-size="13" font-weight="700">eslint@10.15</text>
+    <rect x="166" y="278" width="23" height="12" rx="3" fill="#10b981"/>
+    <text x="197" y="288" fill="#34d399" font-size="11.5" font-weight="700">6.93 MiB</text>
+    <rect x="263" y="277" width="84" height="15" rx="4" fill="rgba(16,185,129,0.16)" stroke="rgba(52,211,153,0.45)" stroke-width="1"/>
+    <text x="305" y="288" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-weight="700">15.5x smaller</text>
+
+    <rect x="166" y="293" width="357" height="8" rx="2" fill="#64748b"/>
+    <text x="531" y="300" fill="#cbd5e1" font-size="10">107.2 MiB</text>
+
+    <rect x="166" y="304" width="491" height="8" rx="2" fill="#6e283b"/>
+    <text x="665" y="311" fill="#94a3b8" font-size="10">147.3 MiB</text>
+
+    <rect x="802" y="284" width="90" height="22" rx="6" fill="rgba(244,63,94,0.14)"/>
+    <text x="847" y="299" text-anchor="middle" fill="#fb7185" font-size="10.5" font-weight="700">⚠ ver only</text>
   </g>
 
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
-    <text x="28" y="302" fill="#e2e8f0" font-size="13" font-weight="600">prettier@3.10</text>
-    <rect x="164" y="284" width="26" height="10" rx="3" fill="#10b981"/>
-    <text x="198" y="293" fill="#34d399" font-size="11" font-weight="700">7.41 MiB</text>
-    <rect x="164" y="297" width="393" height="7" rx="2" fill="#64748b"/>
-    <text x="565" y="303" fill="#94a3b8" font-size="10">110.0</text>
-    <rect x="164" y="307" width="513" height="7" rx="2" fill="#475569"/>
-    <text x="685" y="313" fill="#94a3b8" font-size="10">143.6</text>
+    <text x="28" y="348" fill="#f1f5f9" font-size="13" font-weight="700">prettier@3.10</text>
+    <rect x="166" y="328" width="25" height="12" rx="3" fill="#10b981"/>
+    <text x="199" y="338" fill="#34d399" font-size="11.5" font-weight="700">7.41 MiB</text>
+    <rect x="265" y="327" width="84" height="15" rx="4" fill="rgba(16,185,129,0.16)" stroke="rgba(52,211,153,0.45)" stroke-width="1"/>
+    <text x="307" y="338" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-weight="700">14.9x smaller</text>
+
+    <rect x="166" y="343" width="367" height="8" rx="2" fill="#64748b"/>
+    <text x="541" y="350" fill="#cbd5e1" font-size="10">110.0 MiB</text>
+
+    <rect x="166" y="354" width="479" height="8" rx="2" fill="#6e283b"/>
+    <text x="653" y="361" fill="#94a3b8" font-size="10">143.6 MiB</text>
+
+    <rect x="802" y="334" width="90" height="22" rx="6" fill="rgba(244,63,94,0.14)"/>
+    <text x="847" y="349" text-anchor="middle" fill="#fb7185" font-size="10.5" font-weight="700">✗ fails</text>
   </g>
 
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
-    <text x="28" y="347" fill="#e2e8f0" font-size="13" font-weight="600">tsc (ts 5.9)</text>
-    <rect x="164" y="329" width="32" height="10" rx="3" fill="#10b981"/>
-    <text x="204" y="338" fill="#34d399" font-size="11" font-weight="700">9.00 MiB</text>
-    <rect x="164" y="342" width="392" height="7" rx="2" fill="#64748b"/>
-    <text x="564" y="348" fill="#94a3b8" font-size="10">109.6</text>
-    <rect x="164" y="352" width="536" height="7" rx="2" fill="#475569"/>
-    <text x="708" y="358" fill="#94a3b8" font-size="10">149.8</text>
+    <text x="28" y="398" fill="#f1f5f9" font-size="13" font-weight="700">tsc (ts 5.9)</text>
+    <rect x="166" y="378" width="30" height="12" rx="3" fill="#10b981"/>
+    <text x="204" y="388" fill="#34d399" font-size="11.5" font-weight="700">9.00 MiB</text>
+    <rect x="270" y="377" width="84" height="15" rx="4" fill="rgba(16,185,129,0.16)" stroke="rgba(52,211,153,0.45)" stroke-width="1"/>
+    <text x="312" y="388" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-weight="700">12.2x smaller</text>
+
+    <rect x="166" y="393" width="365" height="8" rx="2" fill="#64748b"/>
+    <text x="539" y="400" fill="#cbd5e1" font-size="10">109.6 MiB</text>
+
+    <rect x="166" y="404" width="499" height="8" rx="2" fill="#6e283b"/>
+    <text x="673" y="411" fill="#94a3b8" font-size="10">149.8 MiB</text>
+
+    <rect x="802" y="384" width="90" height="22" rx="6" fill="rgba(244,63,94,0.14)"/>
+    <text x="847" y="399" text-anchor="middle" fill="#fb7185" font-size="10.5" font-weight="700">⚠ ver only</text>
   </g>
 
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
-    <text x="28" y="392" fill="#e2e8f0" font-size="13" font-weight="600">pi-coding-agent</text>
-    <rect x="164" y="374" width="44" height="10" rx="3" fill="#10b981"/>
-    <text x="216" y="383" fill="#34d399" font-size="11" font-weight="700">12.42 MiB</text>
-    <rect x="164" y="387" width="412" height="7" rx="2" fill="#64748b"/>
-    <text x="584" y="393" fill="#94a3b8" font-size="10">115.2</text>
-    <rect x="164" y="397" width="564" height="7" rx="2" fill="#475569"/>
-    <text x="736" y="403" fill="#94a3b8" font-size="10">157.8</text>
+    <text x="28" y="448" fill="#f1f5f9" font-size="13" font-weight="700">pi-coding-agent</text>
+    <rect x="166" y="428" width="41" height="12" rx="3" fill="#10b981"/>
+    <text x="215" y="438" fill="#34d399" font-size="11.5" font-weight="700">12.42 MiB</text>
+    <rect x="281" y="427" width="84" height="15" rx="4" fill="rgba(16,185,129,0.16)" stroke="rgba(52,211,153,0.45)" stroke-width="1"/>
+    <text x="323" y="438" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-weight="700">9.3x smaller</text>
+
+    <rect x="166" y="443" width="384" height="8" rx="2" fill="#64748b"/>
+    <text x="558" y="450" fill="#cbd5e1" font-size="10">115.2 MiB</text>
+
+    <rect x="166" y="454" width="526" height="8" rx="2" fill="#6e283b"/>
+    <text x="700" y="461" fill="#94a3b8" font-size="10">157.8 MiB</text>
+
+    <rect x="802" y="434" width="90" height="22" rx="6" fill="rgba(244,63,94,0.14)"/>
+    <text x="847" y="449" text-anchor="middle" fill="#fb7185" font-size="10.5" font-weight="700">✗ fails</text>
   </g>
-  <line x1="28" y1="422" x2="832" y2="422" stroke="#1e293b" stroke-width="1"/>
-  <text x="28" y="441" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5">thinpack.dev · QuickJS trades 4-8x slower startup for 12-25x smaller binaries (V8 backend also supported)</text>
+  <line x1="28" y1="482" x2="892" y2="482" stroke="#1e293b" stroke-width="1"/>
+  <text x="28" y="503" fill="#94a3b8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5">Latest main CI: tsc 6.53 MiB · QuickJS trades 4-8x slower startup for 12-25x smaller size (V8 backend supported) · thinpack.dev</text>
 </svg>
